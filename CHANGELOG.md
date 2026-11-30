@@ -98,8 +98,8 @@ General Information sync, not a fixed animation.
   numbers. If the page has no coordinates, they are left out of the request.
   Changing the coordinates clears a quote already on screen.
 - A result with `status: ok` shows the total, base price, restaurants at $75 each,
-  the $500 cap if applied, and the quote number. Any other result shows "Needs
-  manual review" with the API's notes.
+  and the $500 cap if applied. Any other result shows "Needs manual review"
+  with the API's notes. The quote number is not shown.
 - The extension calls `/lms/pricing/price-quote` on the backend directly, with
   no key in the extension. This works once the backend owner removes the key
   requirement on that route, which they are doing.

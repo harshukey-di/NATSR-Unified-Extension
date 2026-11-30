@@ -680,7 +680,6 @@ function renderPriceBlock(d) {
     }
     (r.notes || []).forEach((n) => body.appendChild(priceLine(n, 'price-note')));
   }
-  if (r.quote_id != null) body.appendChild(priceLine(`Quote #${r.quote_id}`, 'price-line'));
 }
 
 async function fetchPriceQuote() {
