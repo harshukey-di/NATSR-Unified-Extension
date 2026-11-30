@@ -59,9 +59,11 @@ step.
   autopilot card (step list, "Run again"), the Config switch "Start autopilot
   automatically" and every "autopilot" label in the panel, activity log, photo
   viewer message and README are gone.
-- A **Results** block replaces the card. Once a survey has been synced it offers
-  Order Photos, Answers and View photos. They are the only way to jump to the
-  saved review queue and to open the photo viewer window.
+- The **Quick links** (Order Photos, Answers, View photos) stay on every survey
+  page where the card used to be. Each link is greyed out until the sync has
+  produced what it opens. They are the only way to jump to the saved review
+  queue and to open the photo viewer window. If a sync finds no Orarius form on
+  the survey, the Answers link is hidden.
 - Code and saved-data names still use "autopilot" internally, so results already
   saved keep loading.
 - Changed in `sidepanel/sidepanel.js`, `sidepanel/sidepanel.html`,
@@ -103,6 +105,24 @@ General Information sync, not a fixed animation.
   requirement on that route, which they are doing.
 - Changed in `content/generalinfo.js`, `content/content.js`, `background/background.js`,
   `sidepanel/sidepanel.html`, `sidepanel/sidepanel.css` and `sidepanel/sidepanel.js`.
+
+## 8. Quick links to the survey's other pages
+
+The Quick links block on the Home tab now has a row of page links above Order
+Photos and Answers:
+
+- **General Information**, **CrossCover Cover**, **CrossCover: Core** and
+  **NSR: Wind / Hail Supplement**, in two columns. One click takes the survey
+  tab to that page.
+- The links are found from the survey's own left-hand form list (capitals and
+  spacing ignored), so a survey that does not have a page does not show that
+  link. "CrossCover Pricing" is not included.
+- The page you are on shows a tick, and a click on it says you are already
+  there. While a page loads the button reads "Opening…".
+- The list is read once per survey, and again on the next detection if the page
+  was not ready.
+- Changed in `content/content.js`, `sidepanel/sidepanel.js`,
+  `sidepanel/sidepanel.html` and `sidepanel/sidepanel.css`.
 
 ---
 
