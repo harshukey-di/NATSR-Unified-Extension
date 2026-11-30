@@ -2535,3 +2535,16 @@ body {
   margin-top: 6px;
   font-size: 12px;
 }
+
+/* Quick links to the survey's other pages (CrossCover Cover, Core, Wind / Hail). */
+.quick-pages {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+}
+.quick-pages .btn-ghost {
+  padding: 7px 6px;
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: normal;
+  text-align: center;
+}

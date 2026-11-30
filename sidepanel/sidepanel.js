@@ -59,6 +59,7 @@ const els = {
 
   // Autopilot (case types in NSR_FORMS.AUTOPILOT)
   autopilotBlock: $('autopilot-block'),
+  quickPages: $('quick-pages'),
   btnAutopilotPhotos: $('btn-autopilot-photos'),
   btnAutopilotAnswers: $('btn-autopilot-answers'),
   btnAutopilotViewer: $('btn-autopilot-viewer'),
@@ -1177,6 +1178,13 @@ async function onAutopilotDetection() {
     return;
   }
 
+  // The page's own links to the survey's other pages (quick links).
+  refreshQuickLinks(caseId);
+  if (quickLinks.opening) {
+    const url = quickLinks.urls[quickLinks.opening.id];
+    if (url && pageKeyOf(d.url || '') === pageKeyOf(url)) clearQuickOpening(); // it arrived
+  }
+
   const ap = state.autopilot;
   if (ap.caseId !== caseId && !ap.running) {
     ap.caseId = caseId;
@@ -1670,6 +1678,129 @@ const AUTOPILOT_PAGE_NAMES = { photos: 'Order Photos', verify: 'Answers' };
 // Pages take a few seconds; past this the button gives up waiting.
 const AUTOPILOT_NAV_TIMEOUT_MS = 45000;
 
+// ── Quick links to the survey's other pages ──────────────────────────
+//
+// Each is found by its link in the survey's left-hand list (forms by name,
+// spacing and capitals ignored), so they work on any survey that has the
+// page and are left out of the ones that do not.
+const QUICK_PAGES = [
+  // General Information is not a form: its link is found by its exact text.
+  { id: 'general', label: 'General Information', linkText: 'General Information' },
+  { id: 'cover', label: 'CrossCover Cover', match: /^cross\s*cover\s+cover$/i },
+  { id: 'core', label: 'CrossCover: Core', match: /^cross\s*cover\s*:\s*core$/i },
+  { id: 'windhail', label: 'NSR: Wind / Hail Supplement', match: /wind\s*\/?\s*hail/i },
+];
+const quickLinks = {
+  caseId: '',     // the survey these URLs belong to
+  loaded: false,
+  loading: false,
+  urls: {},       // page id → url, or null when the survey has no such page
+  opening: null,  // { id, timer } while a click is waiting for its page
+};
+
+/** Read the survey's form list once per survey. */
+function refreshQuickLinks(caseId) {
+  const q = quickLinks;
+  if (q.loading) return;
+  if (q.caseId === caseId && q.loaded) return;
+  if (q.caseId !== caseId) {
+    q.caseId = caseId;
+    q.loaded = false;
+    q.urls = {};
+  }
+  q.loading = true;
+  const linkTexts = QUICK_PAGES.map((p) => p.linkText).filter(Boolean);
+  sendToPage({ action: 'GET_SURVEY_PAGES', labels: linkTexts }, (resp) => {
+    q.loading = false;
+    if (q.caseId !== caseId) return; // moved on to another survey meanwhile
+    if (chrome.runtime.lastError || !resp || !resp.ok || !Array.isArray(resp.forms)) return; // try again on the next detection
+    q.urls = {};
+    QUICK_PAGES.forEach((p) => {
+      if (p.linkText) {
+        q.urls[p.id] = (resp.pages && resp.pages[p.linkText]) || null;
+        return;
+      }
+      const hit = resp.forms.find((f) => p.match.test(f.text));
+      q.urls[p.id] = hit ? hit.url : null;
+    });
+    q.loaded = true;
+    renderQuickPages();
+  });
+}
+
+function initQuickPages() {
+  if (!els.quickPages) return;
+  QUICK_PAGES.forEach((p) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn-ghost';
+    b.dataset.page = p.id;
+    b.textContent = p.label;
+    b.addEventListener('click', () => goToQuickPage(p.id));
+    els.quickPages.appendChild(b);
+  });
+}
+
+function renderQuickPages() {
+  const q = quickLinks;
+  const row = els.quickPages;
+  if (!row) return;
+  const d = state.detection;
+  const here = d ? pageKeyOf(d.url || '') : '';
+  let shown = 0;
+  QUICK_PAGES.forEach((p) => {
+    const btn = row.querySelector(`[data-page="${p.id}"]`);
+    if (!btn) return;
+    const url = q.loaded ? q.urls[p.id] : null;
+    btn.style.display = url ? '' : 'none';
+    if (!url) return;
+    shown += 1;
+    const opening = !!(q.opening && q.opening.id === p.id);
+    const onIt = !opening && pageKeyOf(url) === here;
+    btn.disabled = opening;
+    btn.classList.toggle('is-busy', opening);
+    btn.classList.toggle('is-current', onIt);
+    btn.textContent = opening ? 'Opening…' : onIt ? `✓ ${p.label}` : p.label;
+    btn.title = opening ? `Opening ${p.label} in the survey tab…`
+      : onIt ? `You're on ${p.label}` : `Open ${p.label} in the survey tab`;
+  });
+  row.style.display = shown ? '' : 'none';
+}
+
+function clearQuickOpening() {
+  const q = quickLinks;
+  if (q.opening) clearTimeout(q.opening.timer);
+  q.opening = null;
+}
+
+function goToQuickPage(id) {
+  const q = quickLinks;
+  const page = QUICK_PAGES.find((p) => p.id === id);
+  const url = q.urls[id];
+  const tabId = state.detection && state.detection.tabId;
+  if (!page || !url || typeof tabId !== 'number') return;
+  if (pageKeyOf(state.detection.url || '') === pageKeyOf(url)) {
+    showToast(`You're already on ${page.label}`);
+    return;
+  }
+  clearQuickOpening();
+  q.opening = {
+    id,
+    timer: setTimeout(() => {
+      clearQuickOpening();
+      renderQuickPages();
+      showToast(`${page.label} is taking a while - it may still be loading`);
+    }, AUTOPILOT_NAV_TIMEOUT_MS),
+  };
+  renderQuickPages();
+  logActivity(`Opening ${page.label}…`);
+  chrome.tabs.update(tabId, { url }).catch((err) => {
+    clearQuickOpening();
+    renderQuickPages();
+    showToast('Could not open the page: ' + err.message);
+  });
+}
+
 function autopilotIsOurs() {
   const d = state.detection;
   const rec = state.autopilot.record;
@@ -1791,18 +1922,22 @@ function renderAutopilot() {
     els.btnSync.disabled = !!(ap.running || ap.loading);
   }
 
-  // The results block appears once this survey has a run to show.
-  if (!plan || !ours) {
+  // The quick links are always there on a survey page; each one switches on
+  // once the sync has produced what it opens.
+  if (!plan) {
     els.autopilotBlock.style.display = 'none';
     return;
   }
   els.autopilotBlock.style.display = 'block';
 
+  renderQuickPages();
   renderAutopilotNavButton(els.btnAutopilotPhotos, 'photos', ours);
-  renderAutopilotNavButton(els.btnAutopilotAnswers, answersStepId(rec), ours);
-  // No Orarius form on this survey, so no Answers page to open.
-  els.btnAutopilotAnswers.style.display = autopilotStepList(plan, rec).some((s) => s.id === 'verify') ? '' : 'none';
-  els.btnAutopilotViewer.disabled = !(rec.photos && rec.photos.images);
+  renderAutopilotNavButton(els.btnAutopilotAnswers, answersStepId(ours ? rec : null), ours);
+  // Once a sync has found no Orarius form on this survey there is no Answers
+  // page to open, so that link goes away.
+  const noAnswersPage = !!(ours && rec.formChecked && !(rec.formSteps || []).length);
+  els.btnAutopilotAnswers.style.display = noAnswersPage ? 'none' : '';
+  els.btnAutopilotViewer.disabled = !(ours && rec.photos && rec.photos.images);
 }
 
 /**
@@ -1839,6 +1974,7 @@ async function openPhotoViewer() {
 }
 
 if (els.btnPrice) els.btnPrice.addEventListener('click', () => fetchPriceQuote());
+initQuickPages();
 if (els.btnAutopilotPhotos) els.btnAutopilotPhotos.addEventListener('click', () => goToAutopilotPage('photos'));
 if (els.btnAutopilotAnswers) els.btnAutopilotAnswers.addEventListener('click', () => goToAutopilotPage(answersStepId(state.autopilot.record)));
 if (els.btnAutopilotViewer) els.btnAutopilotViewer.addEventListener('click', openPhotoViewer);

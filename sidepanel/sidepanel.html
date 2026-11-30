@@ -134,15 +134,19 @@
               </div>
             </div>
           </div>
-          <!-- ═════════ RESULTS OF THE LAST SYNC ═════════
-               Shown once "Sync and Verify with AI" has run on this survey.
-               "Answers" takes the survey tab to the form, where the queue
-               shows at once; "Order Photos" opens the Order/Edit Photos
-               panel on the page you are on, where AI Sort is ready. -->
+          <!-- ═════════ QUICK LINKS ═════════
+               Always on a survey page; each link switches on once "Sync and
+               Verify with AI" has produced what it opens. "Answers" takes the
+               survey tab to the form, where the queue shows at once; "Order
+               Photos" opens the Order/Edit Photos panel on the page you are
+               on, where AI Sort is ready. -->
           <div class="autopilot-block" id="autopilot-block" style="display:none;">
             <div class="report-head">
-              <div class="detection-label">Results</div>
+              <div class="detection-label">Quick links</div>
             </div>
+            <!-- Pages of this survey, one click away. Built from the survey's own
+                 form list, so a page the survey does not have is not shown. -->
+            <div class="autopilot-nav quick-pages" id="quick-pages" style="display:none;"></div>
             <div class="autopilot-nav">
               <button class="btn-ghost" id="btn-autopilot-photos" type="button">Order Photos</button>
               <button class="btn-ghost" id="btn-autopilot-answers" type="button">Answers</button>

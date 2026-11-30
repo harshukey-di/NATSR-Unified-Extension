@@ -485,7 +485,23 @@
         if (url.origin !== window.location.origin) return;
         pages[text] = url.href;
       });
-      return { ok: true, pages };
+
+      // Every form of the survey (/Inspection/Form/<guid>), as the left-hand
+      // list shows them, for the panel's quick links.
+      const forms = [];
+      const seen = new Set();
+      scope.querySelectorAll('a[href]').forEach((a) => {
+        let url;
+        try { url = new URL(a.getAttribute('href'), window.location.href); } catch (_) { return; }
+        if (url.origin !== window.location.origin) return;
+        if (!/^\/inspection\/form\//i.test(url.pathname)) return;
+        const key = FORMS.pageKeyOf(url.href);
+        if (seen.has(key)) return;
+        seen.add(key);
+        const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
+        if (text) forms.push({ text, url: url.href });
+      });
+      return { ok: true, pages, forms };
     },
 
     async APPLY_ANSWER(msg) {
