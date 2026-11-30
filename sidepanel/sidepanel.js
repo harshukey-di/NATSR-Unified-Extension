@@ -27,7 +27,7 @@
  *                   direct POST to IMAGES_API (multipart FormData) →
  *                   chrome.tabs.create on the results page.
  *                   Sort toggle: APPLY_API_RESULTS / RESTORE_IMAGES.
- *   Autopilot:      section 6b.
+ *   Sync:      section 6b.
  *
  * Both flows share: Activity log, toast, footer status dot, detection card,
  * Config tab. Everything below is in a single IIFE-free module so the
@@ -52,11 +52,13 @@ const els = {
   detectionSurveyType: $('detection-surveytype'),
   detectionSurveyTypeBlk: $('detection-surveytype-block'),
 
+  // CrossCover price quote
+  priceBlock: $('price-block'),
+  priceBody: $('price-body'),
+  btnPrice: $('btn-price-quote'),
+
   // Autopilot (case types in NSR_FORMS.AUTOPILOT)
   autopilotBlock: $('autopilot-block'),
-  autopilotState: $('autopilot-state'),
-  autopilotSteps: $('autopilot-steps'),
-  btnAutopilotRun: $('btn-autopilot-run'),
   btnAutopilotPhotos: $('btn-autopilot-photos'),
   btnAutopilotAnswers: $('btn-autopilot-answers'),
   btnAutopilotViewer: $('btn-autopilot-viewer'),
@@ -197,6 +199,13 @@ const state = {
     running: false,
     // A jump button waiting for its result: { stepId, key, caseId, timer }.
     navigating: null,
+    // Progress ring while a run is going (see "Sync and Verify with AI" below).
+    runSteps: null,    // the steps of this run, once the survey's links are read
+    currentStepId: '', // the step whose work is in flight
+    frac: {},          // step id → fraction of its work last reported (0..1)
+    fracAt: {},        // step id → when that was reported
+    ringMax: 0,        // the ring never moves backwards
+    ringTimer: null,
   },
 
   // Image-extraction state
@@ -565,6 +574,7 @@ function renderDetection() {
   // independent of the mode-specific render above and of whether the page
   // is a supported Sync target.
   renderAddressBlock(d);
+  renderPriceBlock(d);
 
   // Mark that we've rendered once so the next PAGE_DETECTED doesn't
   // override the user's manual mode selection.
@@ -586,6 +596,114 @@ function renderAddressBlock(d) {
   } else {
     els.detectionAddressBlock.style.display = 'none';
   }
+}
+
+// ── CrossCover price quote ───────────────────────────────────────────
+//
+// Shown on General Information when the Customer is CrossCover. The inputs
+// come with the detection (content/generalinfo.js priceInputs). A quote is
+// kept only while the inputs are unchanged, so another survey never shows it.
+
+const priceState = { key: '', status: 'idle', quote: null, error: '' };
+
+function priceInputsOf(d) {
+  const gi = d && d.generalInfo;
+  if (!(gi && gi.isGeneralInfo && gi.quote)) return null;
+  // Coordinates come from the page's address geocode: numbers, or null when absent.
+  return { ...gi.quote, latitude: gi.latitude, longitude: gi.longitude };
+}
+
+function priceKey(q) {
+  return JSON.stringify([q.customer, q.inspection_type, q.survey_type, q.address, q.latitude, q.longitude]);
+}
+
+function formatUsd(n) {
+  return '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
+function priceLine(text, cls) {
+  const el = document.createElement('div');
+  el.className = cls;
+  el.textContent = text;
+  return el;
+}
+
+function renderPriceBlock(d) {
+  const blk = els.priceBlock;
+  if (!blk) return;
+  const q = priceInputsOf(d);
+  if (!q || !/crosscover/i.test(q.customer || '')) {
+    blk.style.display = 'none';
+    return;
+  }
+  blk.style.display = 'block';
+
+  const same = priceState.key === priceKey(q);
+  const status = same ? priceState.status : 'idle';
+  const missing = ['inspection_type', 'survey_type', 'address'].filter((k) => !q[k]);
+
+  els.btnPrice.disabled = status === 'loading' || missing.length > 0;
+  els.btnPrice.textContent = status === 'done' || status === 'error' ? 'Refresh' : 'Get quote';
+
+  const body = els.priceBody;
+  body.replaceChildren();
+
+  if (missing.length && status !== 'done') {
+    body.appendChild(priceLine('Could not read ' + missing.join(', ').replace(/_/g, ' ') + ' from this page.', 'price-note'));
+    return;
+  }
+  if (status === 'idle') {
+    body.appendChild(priceLine('Price comes from the CrossCover rate sheet plus restaurants at the address.', 'price-line'));
+    return;
+  }
+  if (status === 'loading') {
+    body.appendChild(priceLine('Looking up the address… this can take up to a minute.', 'price-line'));
+    return;
+  }
+  if (status === 'error') {
+    body.appendChild(priceLine(priceState.error || 'The price quote failed.', 'price-note'));
+    return;
+  }
+
+  const r = priceState.quote || {};
+  if (r.status === 'ok' && r.total != null) {
+    body.appendChild(priceLine(formatUsd(r.total), 'price-total'));
+    const parts = [`Base ${formatUsd(r.base_price)}`];
+    if (r.restaurant_count) parts.push(`${r.restaurant_count} restaurant${r.restaurant_count === 1 ? '' : 's'} × ${formatUsd(r.restaurant_addon_each)}`);
+    if (r.capped) parts.push('capped at $500');
+    body.appendChild(priceLine(parts.join(' + '), 'price-line'));
+  } else {
+    body.appendChild(priceLine('Needs manual review', 'price-review'));
+    if (r.total != null) {
+      body.appendChild(priceLine(`Base price only: ${formatUsd(r.total)} (not final)`, 'price-line'));
+    }
+    (r.notes || []).forEach((n) => body.appendChild(priceLine(n, 'price-note')));
+  }
+  if (r.quote_id != null) body.appendChild(priceLine(`Quote #${r.quote_id}`, 'price-line'));
+}
+
+async function fetchPriceQuote() {
+  const q = priceInputsOf(state.detection);
+  if (!q) return;
+  const key = priceKey(q);
+  Object.assign(priceState, { key, status: 'loading', quote: null, error: '' });
+  renderPriceBlock(state.detection);
+
+  const resp = await chrome.runtime
+    .sendMessage({ action: 'GET_PRICE_QUOTE', payload: q })
+    .catch((err) => ({ ok: false, detail: err.message }));
+
+  if (priceState.key !== key) return; // another survey was opened meanwhile
+  if (resp && resp.ok) {
+    priceState.status = 'done';
+    priceState.quote = resp.quote;
+    logActivity(`Price quote: ${resp.quote && resp.quote.status}${resp.quote && resp.quote.total != null ? ' ' + formatUsd(resp.quote.total) : ''}`);
+  } else {
+    priceState.status = 'error';
+    priceState.error = (resp && resp.detail) || 'The price quote failed.';
+    logActivity('Price quote failed: ' + priceState.error, 'error');
+  }
+  renderPriceBlock(state.detection);
 }
 
 function renderSurveyType(d) {
@@ -618,7 +736,8 @@ function isPipelineBusy() {
 function renderFormDetection(d) {
   const f = d.form;
   els.detectionLabel.textContent = 'Detected Form';
-  const busy = isPipelineBusy();
+  // A whole-survey sync also owns the badge and ring while it runs.
+  const busy = isPipelineBusy() || state.autopilot.running;
 
   if (f?.supported) {
     els.detectionName.textContent = f.form.name;
@@ -628,9 +747,8 @@ function renderFormDetection(d) {
     if (!busy) {
       els.btnSync.disabled = false;
       setStatusBadge('READY', 'idle');
-      // Button label + ready copy depend on which backend flow this form uses.
-      // kb_then_verify → "Sync & Verify with AI" (Orarius Underwriting Exterior)
-      // knowledge_base → "Save to SmartFill" (General Information)
+      // The button is "Sync and Verify with AI" on every page. On a form it
+      // syncs that form; on General Information it syncs the whole survey.
       setSyncButtonForFlow(f.form.flow || 'verify');
     }
   } else {
@@ -650,7 +768,7 @@ function renderFormDetection(d) {
 
     let body;
     if (f?.reason === 'Unsupported form' && f.detectedHeader) {
-      body = `Detected form header: "${f.detectedHeader}"${ctSuffix} - this is not in the supported list for this case type.`;
+      body = `Detected form header: "${f.detectedHeader}"${ctSuffix} - no form could be read from this page.`;
     } else {
       body = `The current tab is not a recognized NatsrUnified page (${f?.reason || 'unknown'})${ctSuffix}.`;
     }
@@ -677,14 +795,14 @@ function renderFormDetection(d) {
  */
 function setSyncButtonForFlow(flow) {
   const labelSpan = els.btnSync.querySelector('span');
+  if (labelSpan) labelSpan.textContent = 'Sync and Verify with AI';
   if (flow === 'knowledge_base') {
-    if (labelSpan) labelSpan.textContent = 'Save to SmartFill';
-    els.statusDesc.textContent = 'Ready to save this page to SmartFill.';
+    // General Information: one click syncs the whole survey (photos, the
+    // address, and the Orarius form when the survey has one).
+    els.statusDesc.textContent = 'Ready to sync photos, the survey address and the form.';
   } else {
-    // 'verify' and 'kb_then_verify' both use the single "Sync & Verify with
-    // AI" button. For kb_then_verify that one click fires both the cover
-    // (knowledge_base) save and the verify pass in sequence.
-    if (labelSpan) labelSpan.textContent = 'Sync & Verify with AI';
+    // 'verify' and 'kb_then_verify': for kb_then_verify that one click saves
+    // the cover and then runs the verify pass.
     els.statusDesc.textContent = STATUS_DESCRIPTIONS.ready;
   }
 }
@@ -718,7 +836,7 @@ function renderImagesDetection(d) {
 // UI copy in one place instead of scattering strings through the renderer.
 const FLOW_LABELS = {
   verify: 'AI review (Accept / Reject queue)',
-  knowledge_base: 'Save to SmartFill',
+  knowledge_base: 'Sync and Verify with AI (photos, address, form)',
   kb_then_verify: 'Save to SmartFill, then AI review',
 };
 
@@ -749,7 +867,7 @@ function renderSupportedList(detection) {
   // included before sidepanel.js, but keep the panel functional regardless).
   if (!FORMS || !Array.isArray(FORMS.SUPPORTED_FORMS)) {
     [
-      'Orarius Underwriting Exterior',
+      'Any form',
       'General Information',
     ].forEach((name) => {
       const li = document.createElement('li');
@@ -854,15 +972,15 @@ function renderSupportedList(detection) {
     const note = document.createElement('li');
     note.className = 'supported-note';
     note.textContent =
-      `This page reports case type "${currentCt}". Only forms for that case type ` +
-      `(plus any-case-type forms) can be detected here.`;
+      `This page reports case type "${currentCt}". Any form and any case type is accepted; ` +
+      `forms not listed here run the standard verify flow.`;
     els.supportedList.appendChild(note);
   } else {
     const note = document.createElement('li');
     note.className = 'supported-note';
     note.textContent =
-      'Case type could not be read from this page, so all forms are listed. ' +
-      'If a form still shows unsupported, reload the page after the extension loads.';
+      'Case type could not be read from this page. Any form is accepted; ' +
+      'if this page still shows unsupported, reload it after the extension loads.';
     els.supportedList.appendChild(note);
   }
 }
@@ -916,6 +1034,48 @@ function autopilotPlan(d) {
   return window.NSR_FORMS && d ? window.NSR_FORMS.autopilotFor(d.caseTypeName) : null;
 }
 
+/** Is this registry entry the Orarius form (the only one autopilot's third step is for)? */
+function isOrariusForm(form) {
+  return !!form && form.formId === 'orarius-underwriting-exterior';
+}
+
+/**
+ * The steps to show and run: photos and General Information always; the form
+ * step only for the Orarius form (see below).
+ */
+function autopilotStepList(plan, rec) {
+  if (!plan) return [];
+  const formSteps = rec && Array.isArray(rec.formSteps) ? rec.formSteps : [];
+  const checked = !!(rec && rec.formChecked);
+  const d = state.detection;
+  const onOrarius = !!(d && d.form && d.form.supported && isOrariusForm(d.form.form));
+  const out = [];
+  plan.steps.forEach((s) => {
+    if (s.id !== 'verify') out.push(s);
+    // The form step exists only for an Orarius form: once the survey's links
+    // were read it is there or not; before that, only on an Orarius page.
+    else if (formSteps.length) out.push(...formSteps);
+    else if (!checked && onOrarius) out.push(s);
+  });
+  return out;
+}
+
+/** The step the "Answers" button opens: the first form with results, else the first form. */
+function answersStepId(rec) {
+  const formSteps = rec && Array.isArray(rec.formSteps) ? rec.formSteps : [];
+  if (!formSteps.length) return 'verify';
+  const done = formSteps.find((s) => (rec.steps[s.id] || {}).status === 'done');
+  return (done || formSteps[0]).id;
+}
+
+/** Name of an autopilot page for buttons and toasts. */
+function autopilotPageName(stepId) {
+  if (AUTOPILOT_PAGE_NAMES[stepId]) return AUTOPILOT_PAGE_NAMES[stepId];
+  const rec = state.autopilot.record;
+  const s = rec && (rec.formSteps || []).find((x) => x.id === stepId);
+  return s ? s.label : '';
+}
+
 /** Origin + path + inspectionFormID: the same page whatever its contextID. */
 function pageKeyOf(url) {
   if (!url) return '';
@@ -932,7 +1092,10 @@ function newAutopilotRecord(caseId, plan, caseTypeName) {
     finishedAt: null,
     pages: {},        // step id → page URL
     steps,            // step id → { status, detail }
-    verify: null,     // { url, aiAnswers, resultId, surveyNumber, surveyType }
+    formSteps: [],    // the Orarius form step, once the survey's links are read
+    formChecked: false, // true once the links were read (no Orarius form → no step)
+    verifies: {},     // step id → { url, aiAnswers, resultId, surveyNumber, surveyType }
+    verify: null,     // legacy single-form result from older records
     photos: null,     // { results, photoIds, meta, images }
   };
 }
@@ -963,7 +1126,7 @@ async function saveAutopilotRecord() {
   } catch (err) {
     // Over quota, most likely. The run still works from memory for as long as
     // the panel stays open; only the hand-over to a later panel is lost.
-    logActivity(`Autopilot: could not store results (${err.message})`, 'error');
+    logActivity(`Sync: could not store results (${err.message})`, 'error');
   }
 }
 
@@ -980,6 +1143,11 @@ function setAutopilotStep(id, status, detail) {
   const rec = state.autopilot.record;
   if (!rec || !rec.steps[id]) return;
   rec.steps[id] = { status, detail: detail || '' };
+  if (status === 'running') {
+    const hint = RUN_DETAIL_HINTS.find(([re]) => re.test(detail || ''));
+    if (hint) reportRunFraction(id, hint[1]);
+  }
+  updateRunRing();
   renderAutopilot();
 }
 
@@ -993,10 +1161,10 @@ function autopilotNavArrived(nav, d) {
 }
 
 /**
- * Called on every PAGE_DETECTED. Shows or hides the block, loads the
- * survey's stored record when the survey changes, starts a run when there is
- * none (or the last one never finished), and hands any stored result to the
- * page it belongs to.
+ * Called on every PAGE_DETECTED. Shows or hides the results block, loads the
+ * survey's stored record when the survey changes, and hands any stored result
+ * to the page it belongs to. Nothing starts by itself: a run begins only when
+ * "Sync and Verify with AI" is pressed on General Information.
  */
 async function onAutopilotDetection() {
   const d = state.detection;
@@ -1023,11 +1191,157 @@ async function onAutopilotDetection() {
   if (ap.loading || ap.caseId !== caseId) return;
 
   renderAutopilot();
-  if (!ap.running && (!ap.record || !ap.record.finishedAt)) {
-    runAutopilot();
+  applyAutopilotToPage();
+}
+
+// ── Sync and Verify with AI: the progress ring ───────────────────────
+//
+// The ring, title and subtitle follow the real work. Each step has a weight
+// (roughly how long it takes) and reports how far through it is: photos by
+// download count, form steps by the worker's progress messages. Between
+// reports the ring drifts a little ahead, so a long wait on the backend does
+// not look frozen, and it never moves backwards.
+
+const RUN_WEIGHTS = { photos: 6, general: 1, verify: 3 };
+const RUN_CREEP_AHEAD = 0.25;   // how far past the last report the ring may drift
+const RUN_CREEP_CAP = 0.95;     // a step is never shown as finished before it is
+const RUN_CREEP_SECONDS = 15;   // how fast it drifts
+
+// What a step's status text says about how far along it is.
+const RUN_DETAIL_HINTS = [
+  [/^Opening page/, 0.04],
+  [/^Opening the photos panel/, 0.08],
+  [/^Waiting for the page/, 0.1],
+  [/^Reading photos/, 0.12],
+  [/^Reading page/, 0.2],
+];
+
+function runStepWeight(id) {
+  return RUN_WEIGHTS[id] || 1;
+}
+
+/** A running step has reached `fraction` (0..1) of its work. Only ever forward. */
+function reportRunFraction(stepId, fraction) {
+  const ap = state.autopilot;
+  if (!ap.running || !stepId) return;
+  const f = Math.max(0, Math.min(1, fraction));
+  if (f <= (ap.frac[stepId] || 0)) return;
+  ap.frac[stepId] = f;
+  ap.fracAt[stepId] = Date.now();
+  updateRunRing();
+}
+
+function runStepProgress(step, rec) {
+  const status = (rec.steps[step.id] || {}).status;
+  if (status === 'done' || status === 'error') return 1;
+  if (status !== 'running') return 0;
+  const ap = state.autopilot;
+  const f = ap.frac[step.id] || 0.03;
+  const seconds = (Date.now() - (ap.fracAt[step.id] ?? Date.now())) / 1000;
+  const target = Math.min(RUN_CREEP_CAP, f + RUN_CREEP_AHEAD);
+  return f + (target - f) * (1 - Math.exp(-seconds / RUN_CREEP_SECONDS));
+}
+
+function updateRunRing() {
+  const ap = state.autopilot;
+  const rec = ap.record;
+  if (!ap.running || !rec) return;
+
+  let pct = 2;
+  let current = null;
+  let next = null;
+  const steps = ap.runSteps;
+  if (steps && steps.length) {
+    const total = steps.reduce((sum, s) => sum + runStepWeight(s.id), 0);
+    const done = steps.reduce((sum, s) => sum + runStepWeight(s.id) * runStepProgress(s, rec), 0);
+    pct = Math.max(2, Math.min(99, (done / total) * 100));
+    current = steps.find((s) => (rec.steps[s.id] || {}).status === 'running') || null;
+    next = steps.find((s) => (rec.steps[s.id] || {}).status === 'pending') || null;
+  }
+  ap.ringMax = Math.max(ap.ringMax, pct);
+  setRingProgress(ap.ringMax);
+
+  els.canvasTitle.textContent = 'Syncing survey';
+  if (current) {
+    const detail = rec.steps[current.id].detail;
+    els.canvasSubtitle.textContent = detail ? `${current.label} · ${detail}` : current.label;
+  } else if (next) {
+    els.canvasSubtitle.textContent = `Starting ${next.label}…`;
+  } else if (steps && steps.length) {
+    els.canvasSubtitle.textContent = 'Finishing up…';
+  } else {
+    els.canvasSubtitle.textContent = 'Reading the survey pages…';
+  }
+}
+
+/** The ring and canvas belong to this run, on the page it was started from. */
+function startRunRing(d) {
+  const ap = state.autopilot;
+  ap.runSteps = null;
+  ap.currentStepId = '';
+  ap.frac = {};
+  ap.fracAt = {};
+  ap.ringMax = 0;
+
+  // Same as a form sync: blank any earlier review output, and remember which
+  // page this output belongs to so it clears when the panel moves elsewhere.
+  state.entries = [];
+  state.apiByQuestionId = {};
+  state.resultId = '';
+  state.pipelinePageKey = d.url || '';
+  state.pipelineTabId = typeof d.tabId === 'number' ? d.tabId : null;
+  if (els.queueCard) els.queueCard.style.display = 'none';
+  if (els.btnSendFeedback) els.btnSendFeedback.disabled = true;
+
+  els.btnSync.disabled = true;
+  setStatusBadge('IN PROGRESS', 'progress');
+  els.statusDesc.textContent = 'Syncing photos, the survey address and the form…';
+  setRingSpinning(true);
+  setConnection('idle', 'Working…');
+  clearInterval(ap.ringTimer);
+  ap.ringTimer = setInterval(updateRunRing, 500);
+  updateRunRing();
+}
+
+function finishRunRing(rec, steps) {
+  const ap = state.autopilot;
+  clearInterval(ap.ringTimer);
+  ap.ringTimer = null;
+  setRingSpinning(false);
+
+  const d = state.detection;
+  const onOwnerPage = !!(d && state.pipelinePageKey && isSamePage(d.url || '', state.pipelinePageKey));
+  if (!onOwnerPage) {
+    // The inspector moved to another page: do not leave this result on it.
+    clearFormOutputDisplay();
     return;
   }
-  applyAutopilotToPage();
+
+  const failed = steps.filter((s) => (rec.steps[s.id] || {}).status === 'error');
+  const lines = steps
+    .map((s) => ({ s, detail: (rec.steps[s.id] || {}).detail }))
+    .filter((x) => x.detail)
+    .map((x) => `${x.s.label}: ${x.detail}`);
+
+  setRingProgress(100);
+  els.btnSync.disabled = !(d && d.form && d.form.supported);
+  if (failed.length) {
+    state.pipeline = 'error';
+    setStatusBadge('ERROR', 'error');
+    els.canvasTitle.textContent = `Finished with ${failed.length} failed step${failed.length === 1 ? '' : 's'}`;
+    els.canvasSubtitle.textContent = failed
+      .map((s) => `${s.label}: ${rec.steps[s.id].detail}`)
+      .join(' · ');
+    els.statusDesc.textContent = els.canvasSubtitle.textContent;
+    setConnection('error', 'Step failed');
+  } else {
+    state.pipeline = 'complete';
+    setStatusBadge('COMPLETE', 'success');
+    els.canvasTitle.textContent = 'Sync complete';
+    els.canvasSubtitle.textContent = lines.join(' · ');
+    els.statusDesc.textContent = 'Sync complete.';
+    setConnection('online', 'Online');
+  }
 }
 
 /** Run every step of the survey's plan, in order. */
@@ -1040,28 +1354,50 @@ async function runAutopilot() {
   const caseId = extractCaseId(d.url || '');
   if (!caseId) return;
 
+  // The form step is the Orarius form only. Use the one the inspector has
+  // open, else the plan's default link; a survey without it has no such step.
+  const openForm = d.form && d.form.supported && isOrariusForm(d.form.form)
+    ? (d.form.formTitle || d.form.detectedHeader || '')
+    : '';
+
   ap.running = true;
   ap.caseId = caseId;
   ap.record = newAutopilotRecord(caseId, plan, d.caseTypeName || '');
   const rec = ap.record;
-  logActivity(`Autopilot started for ${d.caseTypeName}`);
+  logActivity(`Sync started for ${d.caseTypeName}`);
+  startRunRing(d);
   renderAutopilot();
 
   try {
+    const planLabels = plan.steps.map((s) => (s.id === 'verify' && openForm ? openForm : s.nav));
     const links = await autopilotSend({
       action: 'GET_SURVEY_PAGES',
-      labels: plan.steps.map((s) => s.nav),
+      labels: planLabels,
       targetTabId: sourceTabId,
     });
     if (!links || !links.ok) throw new Error((links && links.error) || 'Could not read the survey\'s page links');
 
-    for (const step of plan.steps) {
-      const url = links.pages[step.nav];
+    // The Orarius form step, only when the survey has that form.
+    const verifyStep = plan.steps.find((s) => s.id === 'verify');
+    const nav = openForm || (verifyStep && verifyStep.nav) || '';
+    rec.formSteps = verifyStep && links.pages[nav]
+      ? [{ ...verifyStep, id: 'verify', label: nav, nav }]
+      : [];
+    rec.formChecked = true;
+    const steps = autopilotStepList(plan, rec);
+    steps.forEach((s) => { if (!rec.steps[s.id]) rec.steps[s.id] = { status: 'pending', detail: '' }; });
+    ap.runSteps = steps;
+    updateRunRing();
+    renderAutopilot();
+
+    for (const step of steps) {
+      const url = step.url || links.pages[step.nav];
       if (!url) {
         setAutopilotStep(step.id, 'error', `No "${step.nav}" link on this survey`);
         continue;
       }
       rec.pages[step.id] = url;
+      ap.currentStepId = step.id;
       setAutopilotStep(step.id, 'running', 'Opening page…');
 
       let workTabId = null;
@@ -1074,7 +1410,7 @@ async function runAutopilot() {
         }
       } catch (err) {
         setAutopilotStep(step.id, 'error', err.message);
-        logActivity(`Autopilot: ${step.label} failed - ${err.message}`, 'error');
+        logActivity(`Sync: ${step.label} failed - ${err.message}`, 'error');
       } finally {
         if (workTabId !== null) chrome.tabs.remove(workTabId).catch(() => { });
       }
@@ -1083,18 +1419,21 @@ async function runAutopilot() {
       applyAutopilotToPage();
     }
   } catch (err) {
-    plan.steps.forEach((s) => {
-      if (rec.steps[s.id].status === 'pending') setAutopilotStep(s.id, 'error', err.message);
+    autopilotStepList(plan, rec).forEach((s) => {
+      if (rec.steps[s.id] && rec.steps[s.id].status === 'pending') setAutopilotStep(s.id, 'error', err.message);
     });
-    logActivity(`Autopilot stopped: ${err.message}`, 'error');
+    logActivity(`Sync stopped: ${err.message}`, 'error');
   } finally {
     rec.finishedAt = Date.now();
     ap.running = false;
+    ap.currentStepId = '';
     await saveAutopilotRecord();
+    const finalSteps = ap.runSteps || autopilotStepList(plan, rec);
+    finishRunRing(rec, finalSteps);
     renderAutopilot();
-    const failed = plan.steps.filter((s) => rec.steps[s.id].status === 'error').length;
+    const failed = finalSteps.filter((s) => (rec.steps[s.id] || {}).status === 'error').length;
     logActivity(
-      failed ? `Autopilot finished with ${failed} failed step${failed === 1 ? '' : 's'}` : 'Autopilot finished',
+      failed ? `Sync finished with ${failed} failed step${failed === 1 ? '' : 's'}` : 'Sync finished',
       failed ? 'error' : 'success'
     );
   }
@@ -1181,14 +1520,16 @@ async function runAutopilotSync(step, tabId) {
       throw new Error(resp.coverFailed ? `Inspection comments not saved, answers skipped - ${why}` : why);
     }
     setAutopilotStep(step.id, 'done', 'Saved to SmartFill');
-    logActivity(`Autopilot: ${step.label} saved to SmartFill`, 'success');
+    logActivity(`Sync: ${step.label} saved to SmartFill`, 'success');
     return;
   }
 
   // Verify leg. The form's own answers are re-read when the queue is shown
   // (see hydrateAutopilotVerify), so only the AI side is kept.
   const tab = await chrome.tabs.get(tabId);
-  state.autopilot.record.verify = {
+  const arec = state.autopilot.record;
+  arec.verifies = arec.verifies || {};
+  arec.verifies[step.id] = {
     url: tab.url,
     aiAnswers: resp.aiAnswers || [],
     resultId: resp.resultId || '',
@@ -1198,8 +1539,8 @@ async function runAutopilotSync(step, tabId) {
   const n = (resp.aiAnswers || []).length;
   const saved = resp.flow === 'kb_then_verify' ? 'Comments saved · ' : '';
   setAutopilotStep(step.id, 'done', `${saved}${n} AI answer${n === 1 ? '' : 's'} ready`);
-  if (saved) logActivity('Autopilot: inspection comments saved to SmartFill', 'success');
-  logActivity(`Autopilot: ${n} AI answers ready for ${step.label}`, 'success');
+  if (saved) logActivity('Sync: inspection comments saved to SmartFill', 'success');
+  logActivity(`Sync: ${n} AI answers ready for ${step.label}`, 'success');
 }
 
 async function runAutopilotPhotos(step, tabId) {
@@ -1226,7 +1567,10 @@ async function runAutopilotPhotos(step, tabId) {
     return;
   }
 
-  const results = await uploadImagesForReview(images, ex.meta, tabId, (label, count) => {
+  const results = await uploadImagesForReview(images, ex.meta, tabId, (label, count, done, total) => {
+    // Downloading is the first part of the step; then one long wait on the backend.
+    if (/^Fetching/.test(label) && total) reportRunFraction(step.id, 0.15 + 0.45 * (done / total));
+    else if (/^Preparing/.test(label)) reportRunFraction(step.id, 0.62);
     setAutopilotStep(step.id, 'running', count ? `${label} ${count}` : label);
   });
   state.autopilot.record.photos = {
@@ -1242,7 +1586,7 @@ async function runAutopilotPhotos(step, tabId) {
     })),
   };
   setAutopilotStep(step.id, 'done', `${results.length} photo${results.length === 1 ? '' : 's'} described`);
-  logActivity(`Autopilot: ${results.length} photos described`, 'success');
+  logActivity(`Sync: ${results.length} photos described`, 'success');
 }
 
 /** Hand stored results to whichever page the survey tab is showing. */
@@ -1251,8 +1595,10 @@ function applyAutopilotToPage() {
   const rec = state.autopilot.record;
   if (!d || !rec || rec.caseId !== extractCaseId(d.url || '')) return;
 
-  if (rec.verify && d.form && d.form.supported && isSamePage(d.url, rec.verify.url)) {
-    hydrateAutopilotVerify(rec.verify);
+  if (d.form && d.form.supported) {
+    const results = [...Object.values(rec.verifies || {}), rec.verify].filter(Boolean);
+    const mine = results.find((v) => isSamePage(d.url, v.url));
+    if (mine) hydrateAutopilotVerify(mine);
   }
   if (state.images.length && !state.apiResults) applyAutopilotPhotos();
 }
@@ -1276,7 +1622,7 @@ function hydrateAutopilotVerify(verify) {
   sendPinned({ action: 'SCRAPE' }, tabId, d.url, (scraped) => {
     if (chrome.runtime.lastError || !scraped || !scraped.success) {
       state.pipeline = 'idle';
-      logActivity('Autopilot: could not re-read the form to show its answers', 'error');
+      logActivity('Sync: could not re-read the form to show its answers', 'error');
       return;
     }
     // The inspector may have moved on while the scrape ran.
@@ -1300,7 +1646,7 @@ function hydrateAutopilotVerify(verify) {
       aiAnswers: verify.aiAnswers,
       resultId: verify.resultId,
     });
-    logActivity('Autopilot answers loaded for this page', 'success');
+    logActivity('Saved answers loaded for this page', 'success');
   });
 }
 
@@ -1316,7 +1662,7 @@ function applyAutopilotPhotos() {
   adoptPhotoResults(photos.results);
   updateSortButtons(state.currentSort);
   renderGallery(state.images);
-  logActivity('Autopilot photo descriptions loaded - AI Sort is available', 'success');
+  logActivity('Saved photo descriptions loaded - AI Sort is available', 'success');
 }
 
 // The two jump buttons, by the step whose results they show.
@@ -1384,7 +1730,7 @@ function failAutopilotNav(message) {
 function goToAutopilotPage(stepId) {
   const rec = state.autopilot.record;
   const tabId = state.detection && state.detection.tabId;
-  const name = AUTOPILOT_PAGE_NAMES[stepId] || 'the page';
+  const name = autopilotPageName(stepId) || 'the page';
   if (!rec || typeof tabId !== 'number') return;
   if (isOnAutopilotPage(stepId)) {
     showToast(`You're already on ${name}`);
@@ -1413,7 +1759,7 @@ function goToAutopilotPage(stepId) {
 
 function renderAutopilotNavButton(btn, stepId, ours) {
   const rec = state.autopilot.record;
-  const name = AUTOPILOT_PAGE_NAMES[stepId];
+  const name = autopilotPageName(stepId);
   const known = !!(ours && rec.pages[stepId]);
   const nav = state.autopilot.navigating;
   const opening = !!(known && nav && nav.stepId === stepId);
@@ -1436,51 +1782,27 @@ function renderAutopilot() {
   const rec = ap.record;
   const ours = autopilotIsOurs();
   if (!els.autopilotBlock) return;
-  if (!plan) {
+
+  // On General Information the main button syncs the whole survey.
+  const mainFlow = d && d.form && d.form.supported && d.form.form ? d.form.form.flow : '';
+  if (mainFlow === 'knowledge_base' && !isPipelineBusy()) {
+    const labelSpan = els.btnSync.querySelector('span');
+    if (labelSpan) labelSpan.textContent = ap.running ? 'Syncing…' : 'Sync and Verify with AI';
+    els.btnSync.disabled = !!(ap.running || ap.loading);
+  }
+
+  // The results block appears once this survey has a run to show.
+  if (!plan || !ours) {
     els.autopilotBlock.style.display = 'none';
     return;
   }
   els.autopilotBlock.style.display = 'block';
 
-  let stateText = 'Waiting';
-  let stateClass = '';
-  if (ap.loading) stateText = 'Checking for saved results…';
-  else if (ap.running) stateText = 'Running in background tabs…';
-  else if (ours && rec.finishedAt) {
-    const failed = plan.steps.filter((s) => (rec.steps[s.id] || {}).status === 'error').length;
-    const when = new Date(rec.finishedAt).toLocaleString();
-    stateText = failed ? `Finished with ${failed} failed step${failed === 1 ? '' : 's'} · ${when}` : `Done · ${when}`;
-    stateClass = failed ? 'is-error' : 'is-ready';
-  }
-  els.autopilotState.textContent = stateText;
-  els.autopilotState.className = `report-state ${stateClass}`.trim();
-
-  els.autopilotSteps.textContent = '';
-  plan.steps.forEach((s) => {
-    // A record stored by an older plan may lack a step; show it as pending.
-    const st = (ours && rec.steps[s.id]) || { status: 'pending', detail: '' };
-    // A step left "running" by a panel that closed mid-run.
-    const status = (st.status === 'running' && !ap.running) ? 'error' : st.status;
-    const detail = (st.status === 'running' && !ap.running) ? 'Interrupted' : st.detail;
-    const li = document.createElement('li');
-    li.className = `autopilot-step is-${status}`;
-    const dot = document.createElement('span');
-    dot.className = 'autopilot-step-dot';
-    const name = document.createElement('span');
-    name.className = 'autopilot-step-name';
-    name.textContent = s.label;
-    const det = document.createElement('span');
-    det.className = 'autopilot-step-detail';
-    det.textContent = detail || (status === 'pending' ? 'Waiting' : '');
-    det.title = det.textContent;
-    li.append(dot, name, det);
-    els.autopilotSteps.appendChild(li);
-  });
-
-  els.btnAutopilotRun.disabled = ap.running || ap.loading;
   renderAutopilotNavButton(els.btnAutopilotPhotos, 'photos', ours);
-  renderAutopilotNavButton(els.btnAutopilotAnswers, 'verify', ours);
-  els.btnAutopilotViewer.disabled = !(ours && rec.photos && rec.photos.images);
+  renderAutopilotNavButton(els.btnAutopilotAnswers, answersStepId(rec), ours);
+  // No Orarius form on this survey, so no Answers page to open.
+  els.btnAutopilotAnswers.style.display = autopilotStepList(plan, rec).some((s) => s.id === 'verify') ? '' : 'none';
+  els.btnAutopilotViewer.disabled = !(rec.photos && rec.photos.images);
 }
 
 /**
@@ -1516,9 +1838,9 @@ async function openPhotoViewer() {
   logActivity('Opened the photo viewer window');
 }
 
-if (els.btnAutopilotRun) els.btnAutopilotRun.addEventListener('click', () => runAutopilot());
+if (els.btnPrice) els.btnPrice.addEventListener('click', () => fetchPriceQuote());
 if (els.btnAutopilotPhotos) els.btnAutopilotPhotos.addEventListener('click', () => goToAutopilotPage('photos'));
-if (els.btnAutopilotAnswers) els.btnAutopilotAnswers.addEventListener('click', () => goToAutopilotPage('verify'));
+if (els.btnAutopilotAnswers) els.btnAutopilotAnswers.addEventListener('click', () => goToAutopilotPage(answersStepId(state.autopilot.record)));
 if (els.btnAutopilotViewer) els.btnAutopilotViewer.addEventListener('click', openPhotoViewer);
 
 // ═════════════════════════════════════════════════════════════════════
@@ -1539,7 +1861,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     // KEEP the data in memory (state.entries + the Accept/Reject decisions)
     // so it can be restored when we come back. (Destroying it here was the
     // regression: switching tabs wiped the review queue.)
-    if (hasOutput && !onOwnerPage) {
+    if (hasOutput && !onOwnerPage && !state.autopilot.running) {
       clearFormOutputDisplay();
     }
 
@@ -1586,7 +1908,23 @@ function setStatusBadge(label, kind) {
   els.statusBadge.className = `badge badge-${kind || 'idle'}`;
 }
 
-els.btnSync.addEventListener('click', startPipeline);
+els.btnSync.addEventListener('click', onSyncClick);
+
+/** On General Information the main button syncs the whole survey; on forms it syncs that form. */
+function onSyncClick() {
+  const f = state.detection && state.detection.form;
+  if (f && f.supported && f.form && f.form.flow === 'knowledge_base') {
+    if (state.autopilot.running) return;
+    const d = state.detection;
+    if (!extractCaseId((d && d.url) || '') || typeof (d && d.tabId) !== 'number') {
+      showToast('Open a survey page to sync it');
+      return;
+    }
+    runAutopilot();
+    return;
+  }
+  startPipeline();
+}
 
 function startPipeline() {
   if (!state.detection?.form?.supported) {
@@ -1639,8 +1977,15 @@ function startPipeline() {
 }
 
 function handleProgress(msg) {
-  // Autopilot's Syncs run in background tabs and report in their own block.
-  if (msg.autopilot) return;
+  // A whole-survey sync runs its form steps in background tabs; their
+  // progress moves the ring through the current step.
+  if (msg.autopilot) {
+    const ap = state.autopilot;
+    if (ap.running && ap.currentStepId && typeof msg.progress === 'number') {
+      reportRunFraction(ap.currentStepId, msg.progress / 100);
+    }
+    return;
+  }
   if (msg.stage) {
     state.pipeline = msg.stage;
     els.statusDesc.textContent = STATUS_DESCRIPTIONS[msg.stage] || msg.message || '';

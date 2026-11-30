@@ -221,6 +221,7 @@
         latitude: geo ? geo.latitude : null,
         longitude: geo ? geo.longitude : null,
         source: 'general-info-page',
+        quote: GI.priceInputs(),
       };
     }
 
@@ -436,6 +437,22 @@
       }
 
       const extracted = await bridge().extract();
+
+      // A form with no registry entry becomes the chained flow when it has an
+      // inspection-comments field; without one it stays plain verify.
+      if (flow === 'verify' && form.generic) {
+        const kbData = toCoverDict(extracted, form.coverFields);
+        if (Object.keys(kbData).length) {
+          return {
+            ...base,
+            flow: 'kb_then_verify',
+            pageType: 'cover',
+            ...withoutCoverQuestions(extracted, form.coverFields),
+            kbData,
+            coverStats: { fields: Object.keys(kbData).length },
+          };
+        }
+      }
 
       if (flow === 'kb_then_verify') {
         const kbData = toCoverDict(extracted, form.coverFields);

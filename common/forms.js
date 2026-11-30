@@ -59,6 +59,14 @@
    *                    own narrative, not something the AI should answer.
    *   genericFields    (generic_fields) General Information rows to send
    */
+  // Cover field used for forms the registry has no entry for. If a form has a
+  // question labelled "Inspection comments...", it is saved to the knowledge
+  // base first (same as Orarius); if it has none, the form is plain verify.
+  // To use another label for other forms, add it here.
+  const DEFAULT_COVER_FIELDS = [
+    { match: 'Inspection comments', key: 'Inspection Comments' },
+  ];
+
   const SUPPORTED_FORMS = [
     {
       // The one form these survey types carry. It holds the cover narrative
@@ -81,12 +89,6 @@
       flow: 'kb_then_verify',
       pageType: 'cover',
       kind: 'form',
-      caseTypes: ORARIUS_CASE_TYPES,
-      sectionSignature: [
-        'Survey comments',
-        'Dwelling Information',
-        'Overall Premise Observations',
-      ],
       // On-page label: "Inspection comments / Special instructions comments:".
       // Emitted under "Inspection Comments", the key NSR already sends for the
       // Brownstone cover's inspection comments.
@@ -110,7 +112,6 @@
       pageType: 'general',
       kind: 'generic_fields',
       isGeneralInfo: true,
-      caseTypes: ORARIUS_CASE_TYPES,
       genericFields: ['Address to be Surveyed'],
     },
   ];
@@ -137,7 +138,7 @@
     steps: [
       { id: 'photos', label: 'Order Photos', nav: 'General Information', step: 'photos' },
       { id: 'general', label: 'General Information', nav: 'General Information', step: 'sync' },
-      { id: 'verify', label: 'Inspection comments + Answers', nav: 'Orarius Underwriting Exterior', step: 'sync' },
+      { id: 'verify', label: 'Orarius Underwriting Exterior', nav: 'Orarius Underwriting Exterior', step: 'sync' },
     ],
   };
 
@@ -152,8 +153,10 @@
     return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   }
 
+  // Any survey type gets the same plan; the known types are only listed above
+  // for reference.
   function autopilotFor(caseTypeName) {
-    return AUTOPILOT[normalize(caseTypeName)] || null;
+    return AUTOPILOT[normalize(caseTypeName)] || ORARIUS_AUTOPILOT;
   }
 
   const NATSR_HOST = 'natsrunified.losscontrol360.com';
@@ -164,75 +167,63 @@
   }
 
   /**
-   * Is this survey type one the extension supports? A blank type means the
-   * page did not report one (engine not loaded yet, or a page with neither an
-   * engine nor a GI grid). That is unknown, not a pass.
+   * Every survey type is supported. The type is still read and sent to the
+   * backend verbatim, but it no longer gates anything - a blank or unfamiliar
+   * type is accepted.
    */
-  function isSupportedSurveyType(surveyType) {
-    const type = normalize(surveyType).toLowerCase();
-    if (!type) return false;
-    return Object.values(CASE_TYPES).some((x) => normalize(x).toLowerCase() === type);
+  function isSupportedSurveyType(_surveyType) {
+    return true;
   }
 
-  function appliesToCaseType(form, surveyType) {
-    if (!Array.isArray(form.caseTypes) || !form.caseTypes.length) return true;
-    const type = normalize(surveyType).toLowerCase();
-    return form.caseTypes.some((x) => normalize(x).toLowerCase() === type);
+  /** Registry entries are no longer tied to a survey type. */
+  function appliesToCaseType(_form, _surveyType) {
+    return true;
   }
 
   /**
-   * Match a DynForms form against the registry. Three gates, in order:
-   * survey type, then title, then section signature.
-   *
-   * Returns null when no entry's title matches, else
-   * { form, matched, reason?, surveyTypeRejected? }.
+   * A form the registry has no entry for. Runs the plain verify flow: every
+   * visible question goes to /verify-direct, nothing is split off as a cover.
    */
-  function matchForm(title, mainSections, surveyType) {
+  function genericFormEntry(title) {
+    const name = normalize(title) || 'Form';
+    return {
+      formId: 'generic-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+      name,
+      shortName: name,
+      titleHint: name,
+      flow: 'verify',
+      pageType: '',
+      kind: 'form',
+      coverFields: DEFAULT_COVER_FIELDS,
+      generic: true,
+    };
+  }
+
+  /**
+   * Match a DynForms form. Any form the engine has open is accepted - there
+   * is no survey-type, title or section-signature gate any more.
+   *
+   * A registry entry whose titleHint appears in the form title still wins, so
+   * forms with special handling (the Orarius cover/comments split) keep it.
+   * Anything else gets a generic verify-flow entry.
+   *
+   * Returns { form, matched: true }, or null when the page has no form title.
+   */
+  function matchForm(title, _mainSections, _surveyType) {
     const t = normalize(title).toLowerCase();
     if (!t) return null;
-
-    const sections = (mainSections || []).map((s) => normalize(s).toLowerCase());
-    const type = normalize(surveyType);
-
-    if (!isSupportedSurveyType(type)) {
-      return {
-        form: null,
-        matched: false,
-        reason: type
-          ? `Survey type "${type}" is not supported. This build handles ${SUPPORTED_SURVEY_LABEL} only.`
-          : 'Survey type could not be determined for this page.',
-        surveyTypeRejected: true,
-      };
-    }
 
     for (const form of SUPPORTED_FORMS) {
       if (form.isGeneralInfo) continue; // GI has no engine; content.js handles it
       const hint = normalize(form.titleHint).toLowerCase();
-      if (!hint || !t.includes(hint)) continue;
-
-      if (!appliesToCaseType(form, type)) {
-        return {
-          form,
-          matched: false,
-          reason: `"${form.name}" is not available for survey type "${type}".`,
-          surveyTypeRejected: true,
-        };
-      }
-
-      const sig = form.sectionSignature || [];
-      const missing = sig.filter((want) => !sections.some((s) => s.includes(want.toLowerCase())));
-      if (missing.length) {
-        return { form, matched: false, reason: `Section signature mismatch: missing ${missing.join(', ')}` };
-      }
-
-      return { form, matched: true };
+      if (hint && t.includes(hint)) return { form, matched: true };
     }
-    return null;
+    return { form: genericFormEntry(title), matched: true };
   }
 
-  /** The General Information entry for a survey type, or null. */
-  function generalInfoFor(surveyType) {
-    return SUPPORTED_FORMS.find((f) => f.isGeneralInfo && appliesToCaseType(f, surveyType)) || null;
+  /** The General Information entry, whatever the survey type. */
+  function generalInfoFor(_surveyType) {
+    return SUPPORTED_FORMS.find((f) => f.isGeneralInfo) || null;
   }
 
   /**
@@ -293,7 +284,7 @@
    */
   function inspectionIdOf(url) {
     const m = String(url || '').match(
-      /\/Inspection\/(?:[A-Za-z]+\/)?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/
+      /\/Inspection\/(?:[A-Za-z]+\/)?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/i
     );
     return m ? m[1].toLowerCase() : '';
   }
@@ -307,6 +298,7 @@
     isNatsrHost,
     isSupportedSurveyType,
     appliesToCaseType,
+    genericFormEntry,
     matchForm,
     generalInfoFor,
     normalize,

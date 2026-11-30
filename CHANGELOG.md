@@ -1,0 +1,113 @@
+# NATSR Unified Extension: change log
+
+Major changes only.
+
+**Testing status:** none of this has been loaded in Chrome or run against the
+live backend. It was checked for syntax, with small Node scripts using stubs.
+
+---
+
+## 1. Any form and any survey type
+
+Before, only two survey types ("Exterior Homeowner New Business" and "Renewal
+Request") and forms matching a known title and section headings were accepted.
+
+- The survey-type check is gone: every survey type is accepted, including a blank
+  one. The type is still read and sent to the backend.
+- Form matching no longer needs a known title or section headings. Any open form
+  runs the standard verify flow, where every visible question goes to
+  `/verify-direct`.
+- "Orarius Underwriting Exterior" keeps its special handling.
+- General Information works for every survey type.
+- "Unsupported page" now appears only when no form is open.
+- Changed in `common/forms.js`, `sidepanel/sidepanel.js` and the README.
+
+## 2. Fix for lowercase survey URLs
+
+The whole-survey run (then called autopilot) stayed on "Waiting" because the
+survey URL is `/inspection/<id>` in lowercase, and the code only matched
+`/Inspection/`. The survey ID came back empty, so the run never started.
+
+- The ID matching is now case-insensitive (`common/forms.js`, `viewer/viewer.js`).
+- `manifest.json` now matches both `/Inspection/*` and `/inspection/*`.
+
+## 3. Inspection comments saved first on any form
+
+A form with a question labelled "Inspection comments…" now saves it to
+`/knowledge` first and then verifies the remaining questions, the same as
+Orarius. Forms without that question run plain verify. The label is set in
+`DEFAULT_COVER_FIELDS` in `common/forms.js`.
+
+## 4. The Orarius step only for the Orarius form
+
+The whole-survey sync's third step appears only when the survey has an "Orarius
+Underwriting Exterior" form, and is labelled with that name. Before a run it
+shows only if the open page is an Orarius form. After a run it stays only if the
+survey has the Orarius link. The Answers button is hidden when there is no such
+step.
+
+## 5. "Sync and Verify with AI" replaces autopilot
+
+- On General Information, the main button (earlier "Save to SmartFill", then
+  "Run autopilot") is now **Sync and Verify with AI**. One click does what
+  autopilot did, in background tabs: order photos, the survey address (saved to
+  SmartFill), and the Orarius form when the survey has one. The button shows
+  "Syncing…" and is disabled while it works.
+- On form pages the button has the same name and the same behaviour as before.
+  The label now reads "and" instead of "&".
+- Autopilot is removed. Nothing starts by itself when a survey opens. The
+  autopilot card (step list, "Run again"), the Config switch "Start autopilot
+  automatically" and every "autopilot" label in the panel, activity log, photo
+  viewer message and README are gone.
+- A **Results** block replaces the card. Once a survey has been synced it offers
+  Order Photos, Answers and View photos. They are the only way to jump to the
+  saved review queue and to open the photo viewer window.
+- Code and saved-data names still use "autopilot" internally, so results already
+  saved keep loading.
+- Changed in `sidepanel/sidepanel.js`, `sidepanel/sidepanel.html`,
+  `viewer/viewer.js` and the README.
+
+## 6. Progress ring follows the sync
+
+The ring, title and subtitle on the Status card follow the actual work of a
+General Information sync, not a fixed animation.
+
+- Each step has a weight: photos count most, then the Orarius form, then General
+  Information.
+- The photo step moves with the download count ("Fetching images… 6 / 12"). Form
+  steps move with the progress the worker reports. The subtitle names the
+  current step and what it is doing.
+- During the single long wait on the backend after the photo upload, the ring
+  drifts forward slowly (up to about 90% of that step) so it does not look
+  frozen. Those in-between percentages are estimates.
+- The ring never moves backwards, and reaches 100% at the end, with "Sync
+  complete" or "Finished with N failed step(s)".
+- Switching pages during a run no longer blanks the ring, and a finished result
+  is cleared if you are on a different page.
+- Changed in `sidepanel/sidepanel.js` and `sidepanel/sidepanel.html`.
+
+## 7. CrossCover price quote in the side panel
+
+- General Information pages for CrossCover surveys show a "Price quote" block
+  with a "Get quote" button. The quote is fetched on click, because each one runs
+  a live address search (up to about a minute).
+- The panel sends the Customer, Inspection Type Category, Survey Type and
+  Address read from the page, plus the address's latitude and longitude as
+  numbers. If the page has no coordinates, they are left out of the request.
+  Changing the coordinates clears a quote already on screen.
+- A result with `status: ok` shows the total, base price, restaurants at $75 each,
+  the $500 cap if applied, and the quote number. Any other result shows "Needs
+  manual review" with the API's notes.
+- The extension calls `/lms/pricing/price-quote` on the backend directly, with
+  no key in the extension. This works once the backend owner removes the key
+  requirement on that route, which they are doing.
+- Changed in `content/generalinfo.js`, `content/content.js`, `background/background.js`,
+  `sidepanel/sidepanel.html`, `sidepanel/sidepanel.css` and `sidepanel/sidepanel.js`.
+
+---
+
+## Notes
+
+- Not changed: the whole-survey sync can only be started from General
+  Information, cleanup of old survey-type code, the hard-coded "v 4.2.0" footer,
+  and `CONTEXT.md`, which still describes the old two-form scope and autopilot.

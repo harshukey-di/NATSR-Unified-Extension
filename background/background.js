@@ -307,6 +307,67 @@ async function callKnowledgeBaseApi(surveyNumber, pageType, data) {
   };
 }
 
+// ── Price quote (CrossCover) ─────────────────────────────────────────
+//
+// Calls the pricing API directly, with no key.
+const PRICE_API_URL = `${API_BASE}/lms/pricing/price-quote`;
+// Each quote runs a live web search for the address.
+const PRICE_TIMEOUT_MS = 90000;
+
+// The four text fields, plus latitude and longitude as numbers when the page
+// has them. Without coordinates they are left out.
+function priceQuoteBody(inputs) {
+  const body = {
+    customer: inputs.customer || '',
+    inspection_type: inputs.inspection_type || '',
+    survey_type: inputs.survey_type || '',
+    address: inputs.address || '',
+  };
+  if (typeof inputs.latitude === 'number' && Number.isFinite(inputs.latitude)
+      && typeof inputs.longitude === 'number' && Number.isFinite(inputs.longitude)) {
+    body.latitude = inputs.latitude;
+    body.longitude = inputs.longitude;
+  }
+  return body;
+}
+
+async function callPriceQuoteApi(inputs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), PRICE_TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetch(PRICE_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(priceQuoteBody(inputs)),
+      signal: ctrl.signal,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      detail: err.name === 'AbortError' ? 'The price quote timed out.' : (err.message || 'Network request failed'),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const text = await res.text();
+  let body = null;
+  if (text) {
+    try { body = JSON.parse(text); } catch (_) { body = { detail: text }; }
+  }
+
+  if (res.ok) return { ok: true, status: res.status, quote: body };
+
+  const detail = body && body.detail;
+  return {
+    ok: false,
+    status: res.status,
+    detail: (typeof detail === 'string' ? detail : detail ? JSON.stringify(detail) : '') || `HTTP ${res.status}`,
+  };
+}
+
 // ── Feedback delivery alarm ──────────────────────────────────────────
 //
 // One minute is MV3's floor for a packed extension. The draft lives in
@@ -562,6 +623,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   // ── Send feedback ────────────────────────────────────────────────
+  if (msg.action === 'GET_PRICE_QUOTE') {
+    callPriceQuoteApi(msg.payload || {})
+      .then((r) => sendResponse(r))
+      .catch((err) => sendResponse({ ok: false, status: 0, detail: err.message || 'Unknown error' }));
+    return true; // async
+  }
+
   if (msg.action === 'SEND_FEEDBACK') {
     (async () => {
       try {

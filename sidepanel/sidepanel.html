@@ -134,22 +134,15 @@
               </div>
             </div>
           </div>
-          <!-- ═════════ AUTOPILOT ═════════
-               Case types listed in AUTOPILOT (forms.js) only. The whole survey
-               runs on its own the first time any of its pages is open: each
-               page is opened in a background tab and its step runs there.
-               "Answers" takes the survey tab to the form, where the queue shows
-               at once; "Order Photos" opens the Order/Edit Photos panel on the
-               page you are on, where AI Sort is ready. -->
+          <!-- ═════════ RESULTS OF THE LAST SYNC ═════════
+               Shown once "Sync and Verify with AI" has run on this survey.
+               "Answers" takes the survey tab to the form, where the queue
+               shows at once; "Order Photos" opens the Order/Edit Photos
+               panel on the page you are on, where AI Sort is ready. -->
           <div class="autopilot-block" id="autopilot-block" style="display:none;">
             <div class="report-head">
-              <div class="detection-label">Autopilot</div>
-              <div class="report-head-actions">
-                <button class="btn-text" id="btn-autopilot-run" type="button">Run again</button>
-              </div>
+              <div class="detection-label">Results</div>
             </div>
-            <div class="report-state" id="autopilot-state">Waiting</div>
-            <ol class="autopilot-steps" id="autopilot-steps"></ol>
             <div class="autopilot-nav">
               <button class="btn-ghost" id="btn-autopilot-photos" type="button">Order Photos</button>
               <button class="btn-ghost" id="btn-autopilot-answers" type="button">Answers</button>
@@ -158,6 +151,18 @@
                  (viewer/viewer.html), reused if it is already open. -->
             <button class="btn-text autopilot-viewer" id="btn-autopilot-viewer" type="button"
                     title="Open every photo with the AI's notes in a separate window">View photos ↗</button>
+          </div>
+
+          <!-- CrossCover price quote. General Information only; the quote is
+               requested on demand because each one runs a live address search. -->
+          <div class="price-block" id="price-block" style="display:none;">
+            <div class="report-head">
+              <div class="detection-label">Price quote</div>
+              <div class="report-head-actions">
+                <button class="btn-text" id="btn-price-quote" type="button">Get quote</button>
+              </div>
+            </div>
+            <div id="price-body"></div>
           </div>
         </div>
 
@@ -221,7 +226,7 @@
                 </div>
                 <div class="canvas-title" id="canvas-title">Ready</div>
                 <div class="canvas-subtitle" id="canvas-subtitle">
-                  Click <strong>Sync &amp; Verify</strong> to start.
+                  Click <strong>Sync and Verify with AI</strong> to start.
                 </div>
                 <div class="canvas-progress" id="canvas-progress-label">0% COMPLETED</div>
               </div>
@@ -235,7 +240,7 @@
                 <polyline points="1 20 1 14 7 14"/>
                 <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
               </svg>
-              <span>Sync &amp; Verify with AI</span>
+              <span>Sync and Verify with AI</span>
             </button>
           </div>
 

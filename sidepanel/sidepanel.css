@@ -2511,3 +2511,27 @@ body {
   .sort-controls { flex-wrap: wrap; }
   .sort-controls .sort-buttons { flex: 1 0 100%; }
 }
+
+/* CrossCover price quote */
+.price-block {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, rgba(0,0,0,0.08));
+}
+.price-total {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.price-line {
+  margin-top: 4px;
+  font-size: 12px;
+  opacity: 0.75;
+}
+.price-review {
+  font-weight: 600;
+}
+.price-note {
+  margin-top: 6px;
+  font-size: 12px;
+}

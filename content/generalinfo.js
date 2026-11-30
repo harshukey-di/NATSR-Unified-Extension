@@ -188,8 +188,31 @@
     return hit ? pairs[hit] : '';
   }
 
+  /**
+   * The four fields the CrossCover price-quote API takes, as shown on the
+   * page. Label match is a case-insensitive prefix, like extractFields().
+   */
+  function priceInputs() {
+    const pairs = readPairs();
+    const find = (prefix) => {
+      const want = clean(prefix).toLowerCase();
+      const hit = Object.keys(pairs).find((l) => l.toLowerCase().startsWith(want));
+      return hit ? pairs[hit] : '';
+    };
+    const address = extractFields(['Address to be Surveyed']).Address
+      || extractFields(['Address to be Inspected']).Address
+      || '';
+    return {
+      customer: find('Customer'),
+      inspection_type: find('Inspection Type'),
+      survey_type: find('Survey Type'),
+      address,
+    };
+  }
+
   window.NSR_GENERALINFO = {
     isGeneralInfoPage,
+    priceInputs,
     readPairs,
     extractFields,
     surveyType: () => lookup('Survey Type'),
