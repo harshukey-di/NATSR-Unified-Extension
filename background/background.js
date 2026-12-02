@@ -332,6 +332,11 @@ function priceQuoteBody(inputs) {
 }
 
 async function callPriceQuoteApi(inputs) {
+  // Only CrossCover is priced. Never send another customer to the pricing API.
+  if (!/cross\s*cover/i.test(String(inputs.customer || ''))) {
+    return { ok: false, status: 0, detail: 'Price quotes are only available for CrossCover.' };
+  }
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), PRICE_TIMEOUT_MS);
   let res;

@@ -7,20 +7,27 @@ live backend. It was checked for syntax, with small Node scripts using stubs.
 
 ---
 
-## 1. Any form and any survey type
+## 1. Supported survey types, any form on them
 
 Before, only two survey types ("Exterior Homeowner New Business" and "Renewal
-Request") and forms matching a known title and section headings were accepted.
+Request") worked, and a form also had to match a known title and section
+headings. Now:
 
-- The survey-type check is gone: every survey type is accepted, including a blank
-  one. The type is still read and sent to the backend.
-- Form matching no longer needs a known title or section headings. Any open form
-  runs the standard verify flow, where every visible question goes to
-  `/verify-direct`.
-- "Orarius Underwriting Exterior" keeps its special handling.
-- General Information works for every survey type.
-- "Unsupported page" now appears only when no form is open.
-- Changed in `common/forms.js`, `sidepanel/sidepanel.js` and the README.
+- The supported survey types are the keys of the backend's question-answering
+  registry (16 types, from WKFC Property Standard to Exterior Homeowner New
+  Business). Any other survey type, or a blank one, shows "Unsupported page".
+- The page's type is matched to a key when it equals it or starts with it
+  (capitals and spacing ignored), so "Abbreviated: Non-Hab Prop" and
+  "Hab Package - Exterior - Virtual" are supported. The backend is sent the
+  registry name ("Abbreviated: Non-Hab"), which fixes its
+  "Unknown survey_type" error.
+- On a supported survey type, any open form runs the standard verify flow. The
+  title and section-heading checks are gone. "Orarius Underwriting Exterior"
+  keeps its special handling, and so does any form with an "Inspection
+  comments" field (saved to `/knowledge` first, then the questions verified).
+- General Information and Order Photos follow the same survey-type check.
+- Changed in `common/forms.js`, `content/content.js`, `sidepanel/sidepanel.js`,
+  `background/background.js` and the README.
 
 ## 2. Fix for lowercase survey URLs
 
@@ -31,14 +38,7 @@ survey URL is `/inspection/<id>` in lowercase, and the code only matched
 - The ID matching is now case-insensitive (`common/forms.js`, `viewer/viewer.js`).
 - `manifest.json` now matches both `/Inspection/*` and `/inspection/*`.
 
-## 3. Inspection comments saved first on any form
-
-A form with a question labelled "Inspection comments…" now saves it to
-`/knowledge` first and then verifies the remaining questions, the same as
-Orarius. Forms without that question run plain verify. The label is set in
-`DEFAULT_COVER_FIELDS` in `common/forms.js`.
-
-## 4. The Orarius step only for the Orarius form
+## 3. The Orarius step only for the Orarius form
 
 The whole-survey sync's third step appears only when the survey has an "Orarius
 Underwriting Exterior" form, and is labelled with that name. Before a run it
@@ -46,7 +46,7 @@ shows only if the open page is an Orarius form. After a run it stays only if the
 survey has the Orarius link. The Answers button is hidden when there is no such
 step.
 
-## 5. "Sync and Verify with AI" replaces autopilot
+## 4. "Sync and Verify with AI" replaces autopilot
 
 - On General Information, the main button (earlier "Save to SmartFill", then
   "Run autopilot") is now **Sync and Verify with AI**. One click does what
@@ -69,7 +69,7 @@ step.
 - Changed in `sidepanel/sidepanel.js`, `sidepanel/sidepanel.html`,
   `viewer/viewer.js` and the README.
 
-## 6. Progress ring follows the sync
+## 5. Progress ring follows the sync
 
 The ring, title and subtitle on the Status card follow the actual work of a
 General Information sync, not a fixed animation.
@@ -88,11 +88,14 @@ General Information sync, not a fixed animation.
   is cleared if you are on a different page.
 - Changed in `sidepanel/sidepanel.js` and `sidepanel/sidepanel.html`.
 
-## 7. CrossCover price quote in the side panel
+## 6. CrossCover price quote in the side panel
 
 - General Information pages for CrossCover surveys show a "Price quote" block
   with a "Get quote" button. The quote is fetched on click, because each one runs
   a live address search (up to about a minute).
+- Price quotes are only for CrossCover. The block is shown only when the
+  Customer is CrossCover, and the background worker also refuses any other
+  customer without calling the pricing API.
 - The panel sends the Customer, Inspection Type Category, Survey Type and
   Address read from the page, plus the address's latitude and longitude as
   numbers. If the page has no coordinates, they are left out of the request.
@@ -100,13 +103,16 @@ General Information sync, not a fixed animation.
 - A result with `status: ok` shows the total, base price, restaurants at $75 each,
   and the $500 cap if applied. Any other result shows "Needs manual review"
   with the API's notes. The quote number is not shown.
+- Under the result, every business the address lookup found is listed (for
+  example "Wendy's (fast food restaurant)"), so the restaurant count can be
+  checked. Nothing is listed when the lookup found none.
 - The extension calls `/lms/pricing/price-quote` on the backend directly, with
   no key in the extension. This works once the backend owner removes the key
   requirement on that route, which they are doing.
 - Changed in `content/generalinfo.js`, `content/content.js`, `background/background.js`,
   `sidepanel/sidepanel.html`, `sidepanel/sidepanel.css` and `sidepanel/sidepanel.js`.
 
-## 8. Quick links to the survey's other pages
+## 7. Quick links to the survey's other pages
 
 The Quick links block on the Home tab now has a row of page links above Order
 Photos and Answers:

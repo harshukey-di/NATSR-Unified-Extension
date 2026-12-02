@@ -607,6 +607,11 @@ function renderAddressBlock(d) {
 
 const priceState = { key: '', status: 'idle', quote: null, error: '' };
 
+/** Price quotes exist only for CrossCover customers. */
+function isCrossCoverCustomer(name) {
+  return /cross\s*cover/i.test(String(name || ''));
+}
+
 function priceInputsOf(d) {
   const gi = d && d.generalInfo;
   if (!(gi && gi.isGeneralInfo && gi.quote)) return null;
@@ -633,7 +638,7 @@ function renderPriceBlock(d) {
   const blk = els.priceBlock;
   if (!blk) return;
   const q = priceInputsOf(d);
-  if (!q || !/crosscover/i.test(q.customer || '')) {
+  if (!q || !isCrossCoverCustomer(q.customer)) {
     blk.style.display = 'none';
     return;
   }
@@ -680,11 +685,20 @@ function renderPriceBlock(d) {
     }
     (r.notes || []).forEach((n) => body.appendChild(priceLine(n, 'price-note')));
   }
+
+  // Every business the address lookup found, so the restaurant count can be checked.
+  const found = r.restaurant_check && Array.isArray(r.restaurant_check.businesses)
+    ? r.restaurant_check.businesses.map((b) => String(b || '').trim()).filter(Boolean)
+    : [];
+  if (found.length) {
+    body.appendChild(priceLine(`Businesses found at the address (${found.length})`, 'price-businesses-head'));
+    found.forEach((name) => body.appendChild(priceLine(name, 'price-business')));
+  }
 }
 
 async function fetchPriceQuote() {
   const q = priceInputsOf(state.detection);
-  if (!q) return;
+  if (!q || !isCrossCoverCustomer(q.customer)) return;
   const key = priceKey(q);
   Object.assign(priceState, { key, status: 'loading', quote: null, error: '' });
   renderPriceBlock(state.detection);
@@ -972,15 +986,15 @@ function renderSupportedList(detection) {
     const note = document.createElement('li');
     note.className = 'supported-note';
     note.textContent =
-      `This page reports case type "${currentCt}". Any form and any case type is accepted; ` +
-      `forms not listed here run the standard verify flow.`;
+      `This page reports case type "${currentCt}". Any form works on a supported survey ` +
+      `type; forms not listed here run the standard verify flow.`;
     els.supportedList.appendChild(note);
   } else {
     const note = document.createElement('li');
     note.className = 'supported-note';
     note.textContent =
-      'Case type could not be read from this page. Any form is accepted; ' +
-      'if this page still shows unsupported, reload it after the extension loads.';
+      'Case type could not be read from this page. Any form works on a supported survey ' +
+      'type; if this page still shows unsupported, reload it after the extension loads.';
     els.supportedList.appendChild(note);
   }
 }
@@ -4415,7 +4429,7 @@ async function uploadImagesForReview(images, meta, targetTabId, onProgress) {
   }));
   formData.append('data', JSON.stringify(metadata));
   formData.append('survey_number', (meta && meta.surveyNumber) || '');
-  formData.append('survey_type', (meta && meta.surveyType) || '');
+  formData.append('survey_type', window.NSR_FORMS ? window.NSR_FORMS.backendSurveyType(meta && meta.surveyType) : ((meta && meta.surveyType) || ''));
 
   // One `files` part per successfully-fetched blob. Filename uses .jpg
   // even if the backend mime-sniffs internally - the original extension

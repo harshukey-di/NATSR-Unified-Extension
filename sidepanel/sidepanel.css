@@ -2548,3 +2548,25 @@ body {
   white-space: normal;
   text-align: center;
 }
+
+/* Businesses the address lookup found, under the price. */
+.price-businesses-head {
+  margin-top: 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+.price-business {
+  margin-top: 3px;
+  padding-left: 12px;
+  position: relative;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.price-business::before {
+  content: '•';
+  position: absolute;
+  left: 2px;
+}
