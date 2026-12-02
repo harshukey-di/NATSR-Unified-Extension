@@ -671,20 +671,52 @@ function renderPriceBlock(d) {
     return;
   }
 
-  const r = priceState.quote || {};
-  if (r.status === 'ok' && r.total != null) {
-    body.appendChild(priceLine(formatUsd(r.total), 'price-total'));
-    const parts = [`Base ${formatUsd(r.base_price)}`];
+    const r = priceState.quote || {};
+  const check = r.restaurant_check || null;
+  const confidence = check && check.confidence ? String(check.confidence) : '';
+  const hasTotal = r.total != null;
+  const final = r.status === 'ok' && hasTotal;
+
+  // Status indicator: what the pricing API decided, and why.
+  const STATUS_BADGES = {
+    ok: ['badge-success', 'OK'],
+    needs_review: ['badge-warning', 'NEEDS REVIEW'],
+    not_found: ['badge-error', 'NOT FOUND'],
+  };
+  const [badgeClass, badgeText] = STATUS_BADGES[r.status]
+    || ['badge-idle', String(r.status || 'unknown').replace(/_/g, ' ').toUpperCase()];
+
+  let reason = '';
+  if (r.status === 'ok') reason = 'Final price';
+  else if (r.status === 'not_found') reason = 'No price for this customer or survey type';
+  else if (r.status === 'needs_review') {
+    if (!hasTotal) reason = 'Conflicting prices in the rate sheet';
+    else if (r.restaurant_count == null) reason = 'Restaurant check unclear: base price only, restaurant add-on not included';
+    else reason = `Restaurant check confidence is ${confidence || 'not high'}: the count is used but not confirmed`;
+  }
+
+  const statusRow = document.createElement('div');
+  statusRow.className = 'price-status';
+  const badge = document.createElement('span');
+  badge.className = `badge ${badgeClass}`;
+  badge.textContent = badgeText;
+  statusRow.appendChild(badge);
+  body.appendChild(statusRow);
+  if (reason) body.appendChild(priceLine(reason, final ? 'price-line' : 'price-note'));
+
+  if (hasTotal) {
+    body.appendChild(priceLine(formatUsd(r.total), final ? 'price-total' : 'price-total price-total-pending'));
+    const parts = [`Base ${formatUsd(r.base_price != null ? r.base_price : r.total)}`];
     if (r.restaurant_count) parts.push(`${r.restaurant_count} restaurant${r.restaurant_count === 1 ? '' : 's'} × ${formatUsd(r.restaurant_addon_each)}`);
     if (r.capped) parts.push('capped at $500');
-    body.appendChild(priceLine(parts.join(' + '), 'price-line'));
-  } else {
-    body.appendChild(priceLine('Needs manual review', 'price-review'));
-    if (r.total != null) {
-      body.appendChild(priceLine(`Base price only: ${formatUsd(r.total)} (not final)`, 'price-line'));
-    }
-    (r.notes || []).forEach((n) => body.appendChild(priceLine(n, 'price-note')));
+    body.appendChild(priceLine(parts.join(' + ') + (final ? '' : ' · not final'), 'price-line'));
   }
+  if (r.status === 'needs_review' && check && (confidence || check.source)) {
+    body.appendChild(priceLine(
+      `Restaurant check: ${confidence ? confidence + ' confidence' : 'confidence unknown'}${check.source ? ' · ' + check.source : ''}`,
+      'price-line'));
+  }
+  if (!final) (r.notes || []).forEach((n) => body.appendChild(priceLine(n, 'price-note')));
 
   // Every business the address lookup found, so the restaurant count can be checked.
   const found = r.restaurant_check && Array.isArray(r.restaurant_check.businesses)

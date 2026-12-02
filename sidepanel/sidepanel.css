@@ -2570,3 +2570,13 @@ body {
   position: absolute;
   left: 2px;
 }
+/* Price quote status indicator (uses the shared .badge colours). */
+.price-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.price-total-pending {
+  opacity: 0.65;
+}
