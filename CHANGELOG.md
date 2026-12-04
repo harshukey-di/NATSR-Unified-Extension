@@ -103,6 +103,10 @@ General Information sync, not a fixed animation.
 - A result with `status: ok` shows the total, base price, restaurants at $75 each,
   and the $500 cap if applied. Any other result shows "Needs manual review"
   with the API's notes. The quote number is not shown.
+- A status badge shows what the pricing API decided: OK, NEEDS REVIEW or NOT
+  FOUND, with a line saying why (rate-sheet conflict, restaurant check unclear,
+  or restaurant check confidence not high). A total from a review result is
+  marked "not final".
 - Under the result, every business the address lookup found is listed (for
   example "Wendy's (fast food restaurant)"), so the restaurant count can be
   checked. Nothing is listed when the lookup found none.
