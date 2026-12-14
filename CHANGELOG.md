@@ -115,7 +115,9 @@ General Information sync, not a fixed animation.
   requirement on that route, which they are doing.
 - Changed in `content/generalinfo.js`, `content/content.js`, `background/background.js`,
   `sidepanel/sidepanel.html`, `sidepanel/sidepanel.css` and `sidepanel/sidepanel.js`.
-
+- Price quote now shows up to three property photos (Street View left, centre and right,
+  or one satellite image) with a label and   date under each. Photos that fail to load are hidden.
+- Price quote photos open in a popup in the middle of the survey page, with a count, previous/next and a close button.
 ## 7. Quick links to the survey's other pages
 
 The Quick links block on the Home tab now has a row of page links above Order

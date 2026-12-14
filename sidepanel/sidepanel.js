@@ -605,7 +605,7 @@ function renderAddressBlock(d) {
 // come with the detection (content/generalinfo.js priceInputs). A quote is
 // kept only while the inputs are unchanged, so another survey never shows it.
 
-const priceState = { key: '', status: 'idle', quote: null, error: '' };
+const priceState = { key: '', status: 'idle', quote: null, error: '', figures: new Map(), failed: new Set() };
 
 /** Price quotes exist only for CrossCover customers. */
 function isCrossCoverCustomer(name) {
@@ -632,6 +632,15 @@ function priceLine(text, cls) {
   el.className = cls;
   el.textContent = text;
   return el;
+}
+
+const PRICE_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "2023-05" -> "May 2023". Anything else is left out. */
+function priceImageDate(d) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(d || ''));
+  if (!m || +m[2] < 1 || +m[2] > 12) return '';
+  return `${PRICE_MONTHS[+m[2] - 1]} ${m[1]}`;
 }
 
 function renderPriceBlock(d) {
@@ -726,13 +735,153 @@ function renderPriceBlock(d) {
     body.appendChild(priceLine(`Businesses found at the address (${found.length})`, 'price-businesses-head'));
     found.forEach((name) => body.appendChild(priceLine(name, 'price-business')));
   }
+    // Property photos: up to 3 Street View shots, or one satellite image.
+  // [] (and property_image_url null) when the page has no coordinates.
+  let images = Array.isArray(r.property_images) ? r.property_images : null;
+  if (!images && typeof r.property_image_url === 'string') {
+    images = [{ url: r.property_image_url, label: 'Property image', date: null }]; // older backend
+  }
+  const shots = (images || []).filter(
+    (im) => im && typeof im.url === 'string' && /^https:\/\//i.test(im.url) && !priceState.failed.has(im.url)
+  );
+  if (shots.length) {
+    const gallery = document.createElement('div');
+    gallery.className = 'price-gallery';
+    shots.forEach((im) => {
+      // Keep one element per URL: the card re-renders on every page detection, and a
+      // new <img> each time would fetch the picture (and call Street View) again.
+      let fig = priceState.figures.get(im.url);
+      if (!fig) {
+        fig = document.createElement('figure');
+        fig.className = 'price-shot';
+        fig.tabIndex = 0;
+        fig.setAttribute('role', 'button');
+        fig.addEventListener('click', () => openPricePhoto(fig));
+        fig.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          openPricePhoto(fig);
+        });
+        const img = document.createElement('img');
+        img.className = 'price-image';
+        const label = String(im.label || 'Property image');
+        img.alt = label;
+        img.loading = 'lazy';
+        img.addEventListener('error', () => {
+          priceState.failed.add(im.url); // hide it, and do not retry on every render
+          fig.remove();
+        });
+        img.src = im.url;
+        const cap = document.createElement('figcaption');
+        const date = priceImageDate(im.date);
+        cap.textContent = date ? `${label} · ${date}` : label;
+        fig.append(img, cap);
+        priceState.figures.set(im.url, fig);
+      }
+      gallery.appendChild(fig);
+    });
+    body.appendChild(gallery);
+  }
+}
+
+/**
+ * Runs INSIDE the survey page (injected by chrome.scripting), so it must be
+ * self-contained: it cannot use anything else from this file.
+ */
+function showPricePhotoPopup(photos, start) {
+  const ID = 'natsr-price-photos';
+  const old = document.getElementById(ID);
+  if (old) old.natsrClose();
+
+  const host = document.createElement('div');
+  host.id = ID;
+  const root = host.attachShadow({ mode: 'open' }); // keeps the site's CSS out
+  root.innerHTML = `
+    <style>
+      .back { position: fixed; inset: 0; z-index: 2147483647; display: flex; align-items: center;
+              justify-content: center; background: rgba(0,0,0,.65); font: 14px/1.4 system-ui, sans-serif; }
+      .box { width: min(900px, 92vw); max-height: 92vh; display: flex; flex-direction: column; gap: 10px;
+             padding: 14px; border-radius: 12px; background: #fff; color: #1f2430;
+             box-shadow: 0 20px 60px rgba(0,0,0,.4); outline: none; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .stage { height: min(600px, 68vh); display: flex; align-items: center; justify-content: center;
+               background: #111; border-radius: 8px; overflow: hidden; color: #fff; }
+      img { max-width: 100%; max-height: 100%; object-fit: contain; }
+      button { font: inherit; padding: 6px 16px; border: 1px solid #c9ced8; border-radius: 8px;
+               background: #f4f5f8; color: inherit; cursor: pointer; }
+      button:disabled { opacity: .4; cursor: default; }
+      [hidden] { display: none; }
+    </style>
+    <div class="back">
+      <div class="box" role="dialog" aria-modal="true" aria-label="Property photos" tabindex="-1">
+        <div class="row"><strong class="caption"></strong><button class="close" aria-label="Close">×</button></div>
+        <div class="stage"><img alt=""><span class="failed" hidden>This image could not be loaded.</span></div>
+        <div class="row"><button class="prev">‹ Previous</button><span class="count"></span><button class="next">Next ›</button></div>
+      </div>
+    </div>`;
+
+  const $ = (s) => root.querySelector(s);
+  const img = $('img');
+  let i = start;
+
+  const show = (n) => {
+    i = (n + photos.length) % photos.length; // wraps at both ends
+    $('.failed').hidden = true;
+    img.hidden = false;
+    img.src = photos[i].url;
+    img.alt = photos[i].caption;
+    $('.caption').textContent = photos[i].caption;
+    $('.count').textContent = `${i + 1} / ${photos.length}`;
+    $('.prev').disabled = $('.next').disabled = photos.length < 2;
+  };
+  const onKey = (e) => {
+    if (!['Escape', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') host.natsrClose();
+    else show(i + (e.key === 'ArrowRight' ? 1 : -1));
+  };
+  host.natsrClose = () => {
+    window.removeEventListener('keydown', onKey, true);
+    host.remove();
+  };
+
+  img.addEventListener('error', () => { img.hidden = true; $('.failed').hidden = false; });
+  $('.close').addEventListener('click', host.natsrClose);
+  $('.prev').addEventListener('click', () => show(i - 1));
+  $('.next').addEventListener('click', () => show(i + 1));
+  $('.back').addEventListener('click', (e) => { if (e.target === e.currentTarget) host.natsrClose(); });
+  window.addEventListener('keydown', onKey, true);
+
+  document.documentElement.appendChild(host);
+  show(i);
+  $('.box').focus();
+}
+
+/** Open the clicked price photo in a popup on the survey page. */
+async function openPricePhoto(fig) {
+  const figs = Array.from(els.priceBody.querySelectorAll('.price-shot')); // failed ones are already gone
+  const photos = figs.map((f) => ({
+    url: f.querySelector('img').src,
+    caption: f.querySelector('figcaption').textContent,
+  }));
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: state.detection.tabId },
+      func: showPricePhotoPopup,
+      args: [photos, Math.max(0, figs.indexOf(fig))],
+    });
+  } catch (err) {
+    showToast("You're not on the survey page - switch to the inspection tab to view the image.");
+    logActivity('Could not open the photo popup: ' + err.message, 'error');
+  }
 }
 
 async function fetchPriceQuote() {
   const q = priceInputsOf(state.detection);
   if (!q || !isCrossCoverCustomer(q.customer)) return;
   const key = priceKey(q);
-  Object.assign(priceState, { key, status: 'loading', quote: null, error: '' });
+  Object.assign(priceState, { key, status: 'loading', quote: null, error: '', figures: new Map(), failed: new Set() });
   renderPriceBlock(state.detection);
 
   const resp = await chrome.runtime
