@@ -88,7 +88,7 @@ General Information sync, not a fixed animation.
   is cleared if you are on a different page.
 - Changed in `sidepanel/sidepanel.js` and `sidepanel/sidepanel.html`.
 
-## 6. CrossCover price quote in the side panel
+## 6. Price quote in the side panel
 
 - General Information pages for CrossCover surveys show a "Price quote" block
   with a "Get quote" button. The quote is fetched on click, because each one runs
@@ -115,9 +115,18 @@ General Information sync, not a fixed animation.
   requirement on that route, which they are doing.
 - Changed in `content/generalinfo.js`, `content/content.js`, `background/background.js`,
   `sidepanel/sidepanel.html`, `sidepanel/sidepanel.css` and `sidepanel/sidepanel.js`.
-- Price quote now shows up to three property photos (Street View left, centre and right,
+- Price quote now shows up to four property photos (Street View left, centre and right,
   or one satellite image) with a label and   date under each. Photos that fail to load are hidden.
 - Price quote photos open in a popup in the middle of the survey page, with a count, previous/next and a close button.
+- Price quote now works for every customer, not only CrossCover. The Price quote block shows on General Information for any survey, and the pricing API says "no price set up" for customers it does not price.
+Price quote display follows the pricing API guide of 16 Dec 2026:
+- Status badge: OK, NEEDS REVIEW or NO PRICE SET UP.
+- "No price" plus the API's notes when there is no total.
+- Breakdown line: base price, restaurants (when they were checked, including 0) and the Wind Form with its distance from 
+  the coast. Totals that need review are marked "estimate".
+- The business list shows only when the restaurant check used Google or a web search.
+- Up to four property photos; four sit in a 2 x 2 grid.
+
 ## 7. Quick links to the survey's other pages
 
 The Quick links block on the Home tab now has a row of page links above Order
