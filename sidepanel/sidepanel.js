@@ -599,18 +599,13 @@ function renderAddressBlock(d) {
   }
 }
 
-// ── CrossCover price quote ───────────────────────────────────────────
+// ── price quote ───────────────────────────────────────────
 //
 // Shown on General Information when the Customer is CrossCover. The inputs
 // come with the detection (content/generalinfo.js priceInputs). A quote is
 // kept only while the inputs are unchanged, so another survey never shows it.
 
 const priceState = { key: '', status: 'idle', quote: null, error: '', figures: new Map(), failed: new Set() };
-
-/** Price quotes exist only for CrossCover customers. */
-function isCrossCoverCustomer(name) {
-  return /cross\s*cover/i.test(String(name || ''));
-}
 
 function priceInputsOf(d) {
   const gi = d && d.generalInfo;
@@ -647,7 +642,7 @@ function renderPriceBlock(d) {
   const blk = els.priceBlock;
   if (!blk) return;
   const q = priceInputsOf(d);
-  if (!q || !isCrossCoverCustomer(q.customer)) {
+  if (!q) {
     blk.style.display = 'none';
     return;
   }
@@ -655,7 +650,7 @@ function renderPriceBlock(d) {
 
   const same = priceState.key === priceKey(q);
   const status = same ? priceState.status : 'idle';
-  const missing = ['inspection_type', 'survey_type', 'address'].filter((k) => !q[k]);
+  const missing = ['customer', 'inspection_type', 'survey_type', 'address'].filter((k) => !q[k]);
 
   els.btnPrice.disabled = status === 'loading' || missing.length > 0;
   els.btnPrice.textContent = status === 'done' || status === 'error' ? 'Refresh' : 'Get quote';
@@ -668,7 +663,7 @@ function renderPriceBlock(d) {
     return;
   }
   if (status === 'idle') {
-    body.appendChild(priceLine('Price comes from the CrossCover rate sheet plus restaurants at the address.', 'price-line'));
+    body.appendChild(priceLine('Price comes from the rate sheet for this customer and survey type, plus restaurant and Wind Form fees where they apply.', 'price-line'));
     return;
   }
   if (status === 'loading') {
@@ -680,30 +675,23 @@ function renderPriceBlock(d) {
     return;
   }
 
-    const r = priceState.quote || {};
+  const r = priceState.quote || {};
   const check = r.restaurant_check || null;
   const confidence = check && check.confidence ? String(check.confidence) : '';
-  const hasTotal = r.total != null;
+  // source "not_needed" = no restaurant fee for this survey (virtual, or a client without one).
+  const restaurantsChecked = !!(check && check.source && check.source !== 'not_needed');
+  const listBusinesses = !!check && (check.source === 'google_places' || check.source === 'web_search');
+  const hasTotal = r.total != null; // 0 is a real number: test against null, not falsy
   const final = r.status === 'ok' && hasTotal;
 
-  // Status indicator: what the pricing API decided, and why.
+  // Status badge: what the pricing API decided.
   const STATUS_BADGES = {
     ok: ['badge-success', 'OK'],
     needs_review: ['badge-warning', 'NEEDS REVIEW'],
-    not_found: ['badge-error', 'NOT FOUND'],
+    not_found: ['badge-error', 'NO PRICE SET UP'],
   };
   const [badgeClass, badgeText] = STATUS_BADGES[r.status]
     || ['badge-idle', String(r.status || 'unknown').replace(/_/g, ' ').toUpperCase()];
-
-  let reason = '';
-  if (r.status === 'ok') reason = 'Final price';
-  else if (r.status === 'not_found') reason = 'No price for this customer or survey type';
-  else if (r.status === 'needs_review') {
-    if (!hasTotal) reason = 'Conflicting prices in the rate sheet';
-    else if (r.restaurant_count == null) reason = 'Restaurant check unclear: base price only, restaurant add-on not included';
-    else reason = `Restaurant check confidence is ${confidence || 'not high'}: the count is used but not confirmed`;
-  }
-
   const statusRow = document.createElement('div');
   statusRow.className = 'price-status';
   const badge = document.createElement('span');
@@ -711,31 +699,41 @@ function renderPriceBlock(d) {
   badge.textContent = badgeText;
   statusRow.appendChild(badge);
   body.appendChild(statusRow);
-  if (reason) body.appendChild(priceLine(reason, final ? 'price-line' : 'price-note'));
 
+  // Price. With no total the notes below say why.
   if (hasTotal) {
     body.appendChild(priceLine(formatUsd(r.total), final ? 'price-total' : 'price-total price-total-pending'));
+    // Base, plus restaurants (only when they were checked), plus Wind Form.
     const parts = [`Base ${formatUsd(r.base_price != null ? r.base_price : r.total)}`];
-    if (r.restaurant_count) parts.push(`${r.restaurant_count} restaurant${r.restaurant_count === 1 ? '' : 's'} × ${formatUsd(r.restaurant_addon_each)}`);
+    if (restaurantsChecked && r.restaurant_count != null) {
+      parts.push(`${r.restaurant_count} restaurant${r.restaurant_count === 1 ? '' : 's'} × ${formatUsd(r.restaurant_addon_each || 0)}`);
+    }
+    if (Number(r.wind_form_addon) > 0) {
+      const km = r.wind_check && r.wind_check.distance_to_coast_km;
+      parts.push(`Wind Form ${formatUsd(r.wind_form_addon)}${typeof km === 'number' ? ` (${Math.round(km)} km from coast)` : ''}`);
+    }
     if (r.capped) parts.push('capped at $500');
-    body.appendChild(priceLine(parts.join(' + ') + (final ? '' : ' · not final'), 'price-line'));
+    body.appendChild(priceLine(parts.join(' + ') + (final ? '' : ' · estimate'), 'price-line'));
+  } else {
+    body.appendChild(priceLine('No price', 'price-total price-total-pending'));
   }
-  if (r.status === 'needs_review' && check && (confidence || check.source)) {
+  if (r.status === 'needs_review' && restaurantsChecked) {
     body.appendChild(priceLine(
-      `Restaurant check: ${confidence ? confidence + ' confidence' : 'confidence unknown'}${check.source ? ' · ' + check.source : ''}`,
+      `Restaurant check: ${confidence ? confidence + ' confidence' : 'confidence unknown'} · ${check.source}`,
       'price-line'));
   }
+  // The notes explain anything that is not a final price.
   if (!final) (r.notes || []).forEach((n) => body.appendChild(priceLine(n, 'price-note')));
 
   // Every business the address lookup found, so the restaurant count can be checked.
-  const found = r.restaurant_check && Array.isArray(r.restaurant_check.businesses)
-    ? r.restaurant_check.businesses.map((b) => String(b || '').trim()).filter(Boolean)
+  const found = listBusinesses && Array.isArray(check.businesses)
+    ? check.businesses.map((b) => String(b || '').trim()).filter(Boolean)
     : [];
   if (found.length) {
     body.appendChild(priceLine(`Businesses found at the address (${found.length})`, 'price-businesses-head'));
     found.forEach((name) => body.appendChild(priceLine(name, 'price-business')));
   }
-    // Property photos: up to 3 Street View shots, or one satellite image.
+    // Property photos: up to 4 Street View shots, or one satellite image.
   // [] (and property_image_url null) when the page has no coordinates.
   let images = Array.isArray(r.property_images) ? r.property_images : null;
   if (!images && typeof r.property_image_url === 'string') {
@@ -747,6 +745,7 @@ function renderPriceBlock(d) {
   if (shots.length) {
     const gallery = document.createElement('div');
     gallery.className = 'price-gallery';
+    gallery.dataset.count = String(shots.length);
     shots.forEach((im) => {
       // Keep one element per URL: the card re-renders on every page detection, and a
       // new <img> each time would fetch the picture (and call Street View) again.
@@ -879,7 +878,7 @@ async function openPricePhoto(fig) {
 
 async function fetchPriceQuote() {
   const q = priceInputsOf(state.detection);
-  if (!q || !isCrossCoverCustomer(q.customer)) return;
+  if (!q) return;
   const key = priceKey(q);
   Object.assign(priceState, { key, status: 'loading', quote: null, error: '', figures: new Map(), failed: new Set() });
   renderPriceBlock(state.detection);
