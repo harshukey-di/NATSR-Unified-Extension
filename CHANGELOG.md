@@ -68,6 +68,14 @@ step.
   saved keep loading.
 - Changed in `sidepanel/sidepanel.js`, `sidepanel/sidepanel.html`,
   `viewer/viewer.js` and the README.
+- **On/off switch.** Everything for Sync and Verify with AI (mode strip, Status
+  and Sync card, review queue, Order Photos, Quick links, whole-survey run) is
+  wrapped in `#sync-ai-wrapper` in `sidepanel/sidepanel.html` and switched by one
+  constant, `SYNC_AI_ENABLED`, in `sidepanel/sidepanel.js`. It is set to `false`
+  in this build. Setting it to `true` brings the old behaviour back unchanged,
+  because the original detection code is kept as `renderDetectionWithSync()`.
+  Three places in `sidepanel.js` check the switch: `renderDetection()`, the
+  `PAGE_DETECTED` handler (`onAutopilotDetection()`) and `renderAutopilot()`.
 
 ## 5. Progress ring follows the sync
 
@@ -118,6 +126,15 @@ General Information sync, not a fixed animation.
 - Price quote now shows up to four property photos (Street View left, centre and right,
   or one satellite image) with a label and   date under each. Photos that fail to load are hidden.
 - Price quote photos open in a popup in the middle of the survey page, with a count, previous/next and a close button.
+- New photo viewer design: dark blurred backdrop and a rounded card, title bar
+  with the photo label and the date as a tag, round previous/next arrows over
+  the photo, and a thumbnail strip with the "1 / 3" count underneath. On a phone
+  width window the card fills the screen.
+- Zoom in the viewer, up to 600% and centred on the pointer: mouse wheel, the
+  zoom in/out buttons, the `+` and `-` keys, double-click (250% and back), and
+  two-finger pinch. A zoomed photo can be dragged. The reset button or `0` returns
+  to 100%, and moving to another photo resets the zoom.
+- Changed in `sidepanel/sidepanel.js` (`showPricePhotoPopup()`).
 - Price quote now works for every customer, not only CrossCover. The Price quote block shows on General Information for any survey, and the pricing API says "no price set up" for customers it does not price.
 Price quote display follows the pricing API guide of 16 Dec 2026:
 - Status badge: OK, NEEDS REVIEW or NO PRICE SET UP.
@@ -144,6 +161,20 @@ Photos and Answers:
   was not ready.
 - Changed in `content/content.js`, `sidepanel/sidepanel.js`,
   `sidepanel/sidepanel.html` and `sidepanel/sidepanel.css`.
+
+## 8. General Information page only
+
+The extension now works only on the General Information page: the detection
+card, the survey type, the address (copy, Google, Maps) and the price quote.
+
+- The detection card reads "General Information" with a SUPPORTED badge on that
+  page. On any other page of the survey it reads "Open the General Information
+  page" with NOT SUPPORTED, and the survey type, address and price quote are
+  hidden.
+- Sync and Verify with AI is switched off (see section 4), so form pages, Order
+  Photos and Quick links no longer show.
+- Changed in `sidepanel/sidepanel.js` (`renderDetectionGeneralInfo()`) and
+  `sidepanel/sidepanel.html`.
 
 ---
 

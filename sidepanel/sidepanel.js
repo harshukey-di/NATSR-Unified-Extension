@@ -526,60 +526,74 @@ document.querySelectorAll('.mode-btn').forEach((btn) => {
  *   · Neither → form mode, no strip (the form subpanel will show the
  *     "Unsupported page" warning).
  */
-function renderDetection() {
+// ═════════════════════════════════════════════════════════════════════
+// Sync and Verify with AI - wrapper
+//
+// Everything for Sync (mode strip, Status/Sync card, review queue, Order
+// Photos, quick links, whole-survey run) stays exactly as it was, inside
+// #sync-ai-wrapper and the functions it calls. The only things that touch it
+// from outside are the three guards marked SYNC_AI_ENABLED. Set true to bring
+// it back; the General Information code below does not depend on it.
+// ═════════════════════════════════════════════════════════════════════
+const SYNC_AI_ENABLED = false;
+{
+  const w = document.getElementById('sync-ai-wrapper');
+  if (w) w.style.display = SYNC_AI_ENABLED ? 'contents' : 'none';
+}
+
+/** General Information page only: detection card, address, price quote. */
+function renderDetectionGeneralInfo() {
   const d = state.detection;
+  els.detectionLabel.textContent = 'Detected Page';
   if (!d) {
-    els.detectionLabel.textContent = 'Detected Page';
+    els.detectionName.textContent = 'Checking…';
+    els.detectionBadge.textContent = 'DETECTING';
+    els.detectionBadge.className = 'badge badge-idle';
+    return;
+  }
+  const onGI = !!(d.generalInfo && d.generalInfo.isGeneralInfo);
+  els.detectionName.textContent = onGI ? 'General Information' : 'Open the General Information page';
+  els.detectionBadge.textContent = onGI ? 'SUPPORTED' : 'NOT SUPPORTED';
+  els.detectionBadge.className = onGI ? 'badge badge-success' : 'badge badge-warning';
+  if (onGI) {
+    renderSurveyType(d);
+    renderAddressBlock(d);
+  } else {
+    els.detectionSurveyTypeBlk.style.display = 'none';
+    els.detectionAddressBlock.style.display = 'none';
+  }
+  renderPriceBlock(d); // hides itself off General Information
+}
+
+function renderDetection() {
+  if (!SYNC_AI_ENABLED) return renderDetectionGeneralInfo();
+  return renderDetectionWithSync();
+}
+
+function renderDetectionWithSync() {
+  const d = state.detection;
+  els.detectionLabel.textContent = 'Detected Page';
+  if (!d) {
     els.detectionName.textContent = 'Checking…';
     els.detectionBadge.textContent = 'DETECTING';
     els.detectionBadge.className = 'badge badge-idle';
     return;
   }
 
-  const formOk = !!d.form?.supported;
-  const imagesOk = !!d.images?.supported;
+  // Works only on the General Information page.
+  const onGI = !!(d.generalInfo && d.generalInfo.isGeneralInfo);
+  els.detectionName.textContent = onGI ? 'General Information' : 'Open the General Information page';
+  els.detectionBadge.textContent = onGI ? 'SUPPORTED' : 'NOT SUPPORTED';
+  els.detectionBadge.className = onGI ? 'badge badge-success' : 'badge badge-warning';
 
-  // ── Decide which mode to show ────────────────────────────────────
-  // If the user is actively in a mode, don't yank them out unless the
-  // current mode lost its capability.
-  let nextMode = state.mode;
-  if (formOk && imagesOk) {
-    els.modeStrip.style.display = 'flex';
-    // Keep whichever mode they're on; if it's the very first detection,
-    // default to form.
-    if (!state.detection?.__seen) nextMode = 'form';
-  } else if (formOk) {
-    els.modeStrip.style.display = 'none';
-    nextMode = 'form';
-  } else if (imagesOk) {
-    els.modeStrip.style.display = 'none';
-    nextMode = 'images';
+  if (onGI) {
+    renderSurveyType(d);
+    renderAddressBlock(d);
   } else {
-    els.modeStrip.style.display = 'none';
-    nextMode = 'form';
+    els.detectionSurveyTypeBlk.style.display = 'none';
+    els.detectionAddressBlock.style.display = 'none';
   }
-  // Reset images-auto-extract flag when leaving an images-supported page,
-  // so a future return triggers a fresh extract.
-  if (!imagesOk) state.imagesInitialised = false;
-
-  setMode(nextMode, { auto: true });
-
-  // ── Render the detection-card content based on the active mode ───
-  if (state.mode === 'form') {
-    renderFormDetection(d);
-  } else {
-    renderImagesDetection(d);
-  }
-
-  // Address block: shown on every inspection page that carries an address,
-  // independent of the mode-specific render above and of whether the page
-  // is a supported Sync target.
-  renderAddressBlock(d);
-  renderPriceBlock(d);
-
-  // Mark that we've rendered once so the next PAGE_DETECTED doesn't
-  // override the user's manual mode selection.
-  d.__seen = true;
+  renderPriceBlock(d); // hides itself off General Information
 }
 
 /**
@@ -787,6 +801,10 @@ function renderPriceBlock(d) {
  * Runs INSIDE the survey page (injected by chrome.scripting), so it must be
  * self-contained: it cannot use anything else from this file.
  */
+/**
+ * Runs INSIDE the survey page (injected by chrome.scripting), so it must be
+ * self-contained: it cannot use anything else from this file.
+ */
 function showPricePhotoPopup(photos, start) {
   const ID = 'natsr-price-photos';
   const old = document.getElementById(ID);
@@ -797,58 +815,254 @@ function showPricePhotoPopup(photos, start) {
   const root = host.attachShadow({ mode: 'open' }); // keeps the site's CSS out
   root.innerHTML = `
     <style>
+      *, *::before, *::after { box-sizing: border-box; }
       .back { position: fixed; inset: 0; z-index: 2147483647; display: flex; align-items: center;
-              justify-content: center; background: rgba(0,0,0,.65); font: 14px/1.4 system-ui, sans-serif; }
-      .box { width: min(900px, 92vw); max-height: 92vh; display: flex; flex-direction: column; gap: 10px;
-             padding: 14px; border-radius: 12px; background: #fff; color: #1f2430;
-             box-shadow: 0 20px 60px rgba(0,0,0,.4); outline: none; }
-      .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-      .stage { height: min(600px, 68vh); display: flex; align-items: center; justify-content: center;
-               background: #111; border-radius: 8px; overflow: hidden; color: #fff; }
-      img { max-width: 100%; max-height: 100%; object-fit: contain; }
-      button { font: inherit; padding: 6px 16px; border: 1px solid #c9ced8; border-radius: 8px;
-               background: #f4f5f8; color: inherit; cursor: pointer; }
-      button:disabled { opacity: .4; cursor: default; }
-      [hidden] { display: none; }
+              justify-content: center; padding: 3vh 3vw; background: rgba(8,10,16,.72);
+              -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+              font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #f2f4f8;
+              animation: fade .18s ease-out; }
+      .box { position: relative; width: min(1100px, 100%); height: min(780px, 100%); display: flex;
+             flex-direction: column; overflow: hidden; border-radius: 18px; outline: none;
+             background: #12151c; border: 1px solid rgba(255,255,255,.08);
+             box-shadow: 0 30px 80px rgba(0,0,0,.55); animation: pop .2s cubic-bezier(.2,.9,.3,1.1); }
+      @keyframes fade { from { opacity: 0; } }
+      @keyframes pop { from { opacity: 0; transform: scale(.96) translateY(8px); } }
+
+      .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 12px 18px;
+             background: linear-gradient(#171b24, #12151c); border-bottom: 1px solid rgba(255,255,255,.06); }
+      .title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .caption { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .pill { flex: none; padding: 2px 10px; border-radius: 999px; font-size: 12px; color: #aab4ff;
+              background: rgba(124,140,255,.14); border: 1px solid rgba(124,140,255,.28); }
+      .tools { display: flex; align-items: center; gap: 4px; flex: none; }
+      .sep { width: 1px; height: 20px; margin: 0 6px; background: rgba(255,255,255,.12); }
+      .level { min-width: 50px; text-align: center; font-variant-numeric: tabular-nums; color: #c5cbd8; font-size: 13px; }
+
+      button { font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; }
+      .ico { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;
+             border-radius: 10px; transition: background .15s, opacity .15s; }
+      .ico:hover:not(:disabled) { background: rgba(255,255,255,.12); }
+      .ico:focus-visible, .thumb:focus-visible, .nav:focus-visible { outline: 2px solid #8b97ff; outline-offset: 2px; }
+      .ico:disabled { opacity: .35; cursor: default; }
+      .ico svg, .nav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2;
+                           stroke-linecap: round; stroke-linejoin: round; }
+      .close:hover:not(:disabled) { background: rgba(255,90,90,.28); }
+
+      .stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+               overflow: hidden; background: radial-gradient(circle at 50% 40%, #1b202b, #0b0d12 75%);
+               touch-action: none; cursor: zoom-in; user-select: none; -webkit-user-select: none; }
+      .stage.zoomed { cursor: grab; }
+      .stage.drag { cursor: grabbing; }
+      img.main { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center center;
+                 will-change: transform; -webkit-user-drag: none; user-select: none; }
+      img.main.smooth { transition: transform .18s ease-out; }
+      .msg { color: #c5cbd8; }
+      .spin { position: absolute; width: 34px; height: 34px; border-radius: 50%;
+              border: 3px solid rgba(255,255,255,.18); border-top-color: #8b97ff; animation: rot .8s linear infinite; }
+      @keyframes rot { to { transform: rotate(360deg); } }
+
+      .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border-radius: 50%;
+             display: flex; align-items: center; justify-content: center; background: rgba(18,21,28,.72);
+             border: 1px solid rgba(255,255,255,.14); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+             transition: background .15s, transform .15s; }
+      .nav:hover:not(:disabled) { background: rgba(60,68,100,.9); transform: translateY(-50%) scale(1.06); }
+      .nav:disabled { display: none; }
+      .nav.prev { left: 14px; } .nav.next { right: 14px; }
+      .nav svg { width: 22px; height: 22px; }
+      .hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px;
+              font-size: 12px; color: #c5cbd8; background: rgba(18,21,28,.7); pointer-events: none; transition: opacity .4s; }
+      .hint.gone { opacity: 0; }
+
+      .foot { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 14px;
+              background: #12151c; border-top: 1px solid rgba(255,255,255,.06); }
+      .count { flex: none; padding: 3px 12px; border-radius: 999px; font-size: 13px; font-variant-numeric: tabular-nums;
+               background: rgba(255,255,255,.08); }
+      .strip { display: flex; gap: 8px; overflow-x: auto; max-width: 100%; padding: 2px; }
+      .thumb { flex: none; width: 64px; height: 46px; padding: 0; border-radius: 8px; overflow: hidden; opacity: .55;
+               border: 2px solid transparent; transition: opacity .15s, border-color .15s; }
+      .thumb:hover { opacity: .9; }
+      .thumb.on { opacity: 1; border-color: #8b97ff; }
+      .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      [hidden] { display: none !important; }
+      @media (max-width: 640px) { .back { padding: 0; } .box { border-radius: 0; height: 100%; }
+                                  .strip, .hint { display: none; } }
+      @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
     </style>
     <div class="back">
       <div class="box" role="dialog" aria-modal="true" aria-label="Property photos" tabindex="-1">
-        <div class="row"><strong class="caption"></strong><button class="close" aria-label="Close">×</button></div>
-        <div class="stage"><img alt=""><span class="failed" hidden>This image could not be loaded.</span></div>
-        <div class="row"><button class="prev">‹ Previous</button><span class="count"></span><button class="next">Next ›</button></div>
+        <div class="bar">
+          <div class="title"><span class="caption"></span><span class="pill" hidden></span></div>
+          <div class="tools">
+            <button class="ico zout" title="Zoom out (-)" aria-label="Zoom out"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/></svg></button>
+            <span class="level">100%</span>
+            <button class="ico zin" title="Zoom in (+)" aria-label="Zoom in"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6M11 8v6"/></svg></button>
+            <button class="ico fit" title="Reset zoom (0)" aria-label="Reset zoom"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+            <span class="sep"></span>
+            <button class="ico close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="spin"></div>
+          <img class="main" alt="" draggable="false">
+          <span class="msg" hidden>This image could not be loaded.</span>
+          <button class="nav prev" title="Previous (←)" aria-label="Previous photo"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <button class="nav next" title="Next (→)" aria-label="Next photo"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+          <div class="hint">Scroll to zoom · drag to move · double-click to zoom</div>
+        </div>
+        <div class="foot"><span class="count"></span><div class="strip"></div></div>
       </div>
     </div>`;
 
   const $ = (s) => root.querySelector(s);
-  const img = $('img');
-  let i = start;
+  const stage = $('.stage');
+  const img = $('.main');
+  const MAX = 6, STEP = 1.4;
+  let i = Math.max(0, Math.min(start || 0, photos.length - 1));
+  let s = 1, tx = 0, ty = 0;
+
+  // ── zoom / pan ──
+  const clampPan = () => {
+    const mx = Math.max(0, (img.clientWidth * s - stage.clientWidth) / 2);
+    const my = Math.max(0, (img.clientHeight * s - stage.clientHeight) / 2);
+    tx = Math.max(-mx, Math.min(mx, tx));
+    ty = Math.max(-my, Math.min(my, ty));
+  };
+  const paint = (smooth) => {
+    clampPan();
+    img.classList.toggle('smooth', !!smooth);
+    img.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
+    stage.classList.toggle('zoomed', s > 1.001);
+    $('.level').textContent = `${Math.round(s * 100)}%`;
+    $('.zout').disabled = s <= 1.001;
+    $('.zin').disabled = s >= MAX - 0.001;
+    $('.fit').disabled = s <= 1.001 && !tx && !ty;
+  };
+  // Zoom to `ns`, keeping the point (cx, cy) - relative to the stage centre - fixed.
+  const zoomTo = (ns, cx, cy, smooth) => {
+    ns = Math.max(1, Math.min(MAX, ns));
+    const k = ns / s;
+    tx = cx - (cx - tx) * k;
+    ty = cy - (cy - ty) * k;
+    s = ns;
+    if (s === 1) { tx = 0; ty = 0; }
+    paint(smooth);
+    hint.classList.add('gone');
+  };
+  const rel = (e) => {
+    const r = stage.getBoundingClientRect();
+    return [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2];
+  };
+  const hint = $('.hint');
+
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const [cx, cy] = rel(e);
+    zoomTo(s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022)), cx, cy);
+  }, { passive: false });
+
+  stage.addEventListener('dblclick', (e) => {
+    const [cx, cy] = rel(e);
+    zoomTo(s > 1.001 ? 1 : 2.5, cx, cy, true);
+  });
+
+  // one pointer drags; two pointers pinch
+  const ptrs = new Map();
+  let lastDist = 0, moved = false;
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.nav')) return;
+    stage.setPointerCapture(e.pointerId);
+    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    moved = false;
+    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; lastDist = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+    if (s > 1.001) stage.classList.add('drag');
+  });
+  stage.addEventListener('pointermove', (e) => {
+    const p = ptrs.get(e.pointerId);
+    if (!p) return;
+    if (ptrs.size === 2) {
+      ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+      const [a, b] = [...ptrs.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const r = stage.getBoundingClientRect();
+      if (lastDist) zoomTo(s * d / lastDist, (a[0] + b[0]) / 2 - r.left - r.width / 2, (a[1] + b[1]) / 2 - r.top - r.height / 2);
+      lastDist = d;
+      moved = true;
+      return;
+    }
+    const dx = e.clientX - p[0], dy = e.clientY - p[1];
+    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (s > 1.001 && (dx || dy)) { tx += dx; ty += dy; moved = true; paint(); }
+  });
+  const endPtr = (e) => { ptrs.delete(e.pointerId); lastDist = 0; if (!ptrs.size) stage.classList.remove('drag'); };
+  stage.addEventListener('pointerup', endPtr);
+  stage.addEventListener('pointercancel', endPtr);
+
+  // ── photos ──
+  const strip = $('.strip');
+  const thumbs = photos.map((p, n) => {
+    const b = document.createElement('button');
+    b.className = 'thumb';
+    b.title = p.caption;
+    b.setAttribute('aria-label', p.caption);
+    const t = document.createElement('img');
+    t.src = p.url;
+    t.alt = '';
+    b.appendChild(t);
+    b.addEventListener('click', () => show(n));
+    strip.appendChild(b);
+    return b;
+  });
 
   const show = (n) => {
     i = (n + photos.length) % photos.length; // wraps at both ends
-    $('.failed').hidden = true;
-    img.hidden = false;
+    s = 1; tx = 0; ty = 0;
+    paint();
+    $('.msg').hidden = true;
+    $('.spin').hidden = false;
+    img.style.visibility = 'hidden';
+    img.onload = () => { $('.spin').hidden = true; img.style.visibility = ''; paint(); };
     img.src = photos[i].url;
     img.alt = photos[i].caption;
-    $('.caption').textContent = photos[i].caption;
+    if (img.complete && img.naturalWidth) img.onload();
+
+    const parts = photos[i].caption.split(' · ');
+    const date = parts.length > 1 ? parts.pop() : '';
+    $('.caption').textContent = parts.join(' · ');
+    const pill = $('.pill');
+    pill.textContent = date;
+    pill.hidden = !date;
     $('.count').textContent = `${i + 1} / ${photos.length}`;
     $('.prev').disabled = $('.next').disabled = photos.length < 2;
+    $('.foot').hidden = photos.length < 2;
+    thumbs.forEach((b, k) => {
+      b.classList.toggle('on', k === i);
+      if (k === i) b.scrollIntoView({ block: 'nearest', inline: 'center' });
+    });
   };
+
   const onKey = (e) => {
-    if (!['Escape', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    const k = e.key;
+    if (!['Escape', 'ArrowLeft', 'ArrowRight', '+', '=', '-', '_', '0'].includes(k)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.key === 'Escape') host.natsrClose();
-    else show(i + (e.key === 'ArrowRight' ? 1 : -1));
+    if (k === 'Escape') host.natsrClose();
+    else if (k === 'ArrowLeft') show(i - 1);
+    else if (k === 'ArrowRight') show(i + 1);
+    else if (k === '0') zoomTo(1, 0, 0, true);
+    else zoomTo(k === '-' || k === '_' ? s / STEP : s * STEP, 0, 0, true);
   };
   host.natsrClose = () => {
     window.removeEventListener('keydown', onKey, true);
     host.remove();
   };
 
-  img.addEventListener('error', () => { img.hidden = true; $('.failed').hidden = false; });
+  img.addEventListener('error', () => { img.style.visibility = 'hidden'; $('.spin').hidden = true; $('.msg').hidden = false; });
   $('.close').addEventListener('click', host.natsrClose);
   $('.prev').addEventListener('click', () => show(i - 1));
   $('.next').addEventListener('click', () => show(i + 1));
+  $('.zin').addEventListener('click', () => zoomTo(s * STEP, 0, 0, true));
+  $('.zout').addEventListener('click', () => zoomTo(s / STEP, 0, 0, true));
+  $('.fit').addEventListener('click', () => zoomTo(1, 0, 0, true));
   $('.back').addEventListener('click', (e) => { if (e.target === e.currentTarget) host.natsrClose(); });
   window.addEventListener('keydown', onKey, true);
 
@@ -1368,7 +1582,7 @@ async function onAutopilotDetection() {
   const caseId = plan ? extractCaseId(d.url || '') : '';
   if (!caseId) {
     renderAutopilot();
-    return;
+      if (!SYNC_AI_ENABLED) return;
   }
 
   // The page's own links to the survey's other pages (quick links).
@@ -2100,6 +2314,7 @@ function renderAutopilotNavButton(btn, stepId, ours) {
 }
 
 function renderAutopilot() {
+  return;
   const d = state.detection;
   const plan = autopilotPlan(d);
   const ap = state.autopilot;
@@ -2207,10 +2422,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     if (onOwnerPage && state.entries.length) {
       restoreFormOutput();
     }
-
-    // Autopilot case types: start the survey's run on first sight, and show
-    // any stored result that belongs to this page.
-    onAutopilotDetection();
+    if (SYNC_AI_ENABLED) onAutopilotDetection();
   }
   if (msg.action === 'PIPELINE_PROGRESS') {
     handleProgress(msg);
